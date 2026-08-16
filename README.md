@@ -117,7 +117,7 @@ pip install -r requirements.txt
 uvicorn main:app --reload --port 8000
 ```
 
-### Configurar o Frontend
+### 3. Configurar o Frontend
 ```bash
 cd ../frontend
 npm install
