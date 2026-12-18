@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   vaultAPI,
   linksAPI,
@@ -85,6 +86,7 @@ function HighlightedSnippet({ snippet }: { snippet: string }) {
 
 export default function KnowledgeView() {
   const store = useStore();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [previewDraft, setPreviewDraft] = useState(false);
@@ -160,6 +162,19 @@ export default function KnowledgeView() {
   useEffect(() => {
     loadTaxonomy();
   }, []);
+
+  // Deep-link a partir das fontes citadas no Chat (/knowledge?item=<id>)
+  useEffect(() => {
+    const itemId = searchParams.get("item");
+    if (!itemId) return;
+    vaultAPI
+      .getOne(itemId)
+      .then((res) => {
+        openViewer(res.data);
+        setSearchParams({}, { replace: true });
+      })
+      .catch(() => {});
+  }, [searchParams]);
 
   // Debounce na busca FTS5 e filtros
   useEffect(() => {

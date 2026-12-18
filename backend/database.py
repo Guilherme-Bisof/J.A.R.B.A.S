@@ -1,4 +1,5 @@
 import os
+from sqlalchemy import text
 from sqlmodel import SQLModel, create_engine, Session
 from config import DATABASE_URL
 import models 
@@ -16,10 +17,17 @@ engine = create_engine(DATABASE_URL, connect_args=connect_args, echo=False)
 def create_db_and_tables() -> None:
     """
     Função chamada quando o servidor inicia.
-    Ela verifica as classes no arquivo models.py, cria as tabelas no SQLite
-    e inicializa o índice FTS5 se ainda não existirem.
+    Ela verifica as classes no arquivo models.py, cria as tabelas no SQLite,
+    aplica migrações leves e inicializa o índice FTS5.
     """
     SQLModel.metadata.create_all(engine)
+
+    # Migração leve idempotente para bancos já existentes (Sprint 1: fontes no chat)
+    with engine.begin() as conn:
+        cols = [row[1] for row in conn.execute(text("PRAGMA table_info(message)")).fetchall()]
+        if cols and "sources_json" not in cols:
+            conn.execute(text("ALTER TABLE message ADD COLUMN sources_json TEXT DEFAULT '[]'"))
+
     from core.fts import init_fts
     init_fts(engine)
 

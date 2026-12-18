@@ -5,11 +5,20 @@ export interface Conversation {
   updated_at: string;
 }
 
+export interface MessageSource {
+  id: string;
+  title: string;
+  item_type: string;
+  via: "direct" | "graph";
+  link_type?: string;
+}
+
 export interface Message {
   id: string;
   conversation_id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  sources?: MessageSource[];
   created_at: string;
 }
 

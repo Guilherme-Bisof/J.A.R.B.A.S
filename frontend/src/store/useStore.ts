@@ -13,7 +13,8 @@ interface AppState {
   conversations: Conversation[];
   activeConvId: string | null;
   messages: Message[];
-  isTyping: boolean;
+  typingByConv: Record<string, boolean>;
+  unreadByConv: Record<string, boolean>;
   notes: Note[];
   activeNoteId: string | null;
   memories: Memory[];
@@ -28,7 +29,10 @@ interface AppState {
   setActiveConv: (id: string | null) => void;
   setMessages: (v: Message[]) => void;
   pushMessage: (v: Message) => void;
-  setIsTyping: (v: boolean) => void;
+  replaceMessage: (tempId: string, realMsg: Message) => void;
+  setConvTyping: (convId: string, typing: boolean) => void;
+  markConvUnread: (convId: string) => void;
+  clearConvUnread: (convId: string) => void;
   setNotes: (v: Note[]) => void;
   upsertNote: (v: Note) => void;
   removeNote: (id: string) => void;
@@ -48,7 +52,8 @@ export const useStore = create<AppState>((set) => ({
   conversations: [],
   activeConvId: null,
   messages: [],
-  isTyping: false,
+  typingByConv: {},
+  unreadByConv: {},
   notes: [],
   activeNoteId: null,
   memories: [],
@@ -60,16 +65,49 @@ export const useStore = create<AppState>((set) => ({
   addConversation: (c) =>
     set((s) => ({ conversations: [c, ...s.conversations] })),
   removeConversation: (id) =>
-    set((s) => ({ conversations: s.conversations.filter((c) => c.id !== id) })),
+    set((s) => {
+      const nextTyping = { ...s.typingByConv };
+      const nextUnread = { ...s.unreadByConv };
+      delete nextTyping[id];
+      delete nextUnread[id];
+      return {
+        conversations: s.conversations.filter((c) => c.id !== id),
+        typingByConv: nextTyping,
+        unreadByConv: nextUnread,
+      };
+    }),
   updateConversation: (c) =>
     set((s) => ({
       conversations: s.conversations.map((x) => (x.id === c.id ? c : x)),
     })),
-  setActiveConv: (activeConvId) => set({ activeConvId, messages: [] }),
+  setActiveConv: (activeConvId) =>
+    set((s) => {
+      const nextUnread = { ...s.unreadByConv };
+      if (activeConvId) delete nextUnread[activeConvId];
+      return { activeConvId, messages: [], unreadByConv: nextUnread };
+    }),
 
   setMessages: (v) => set({ messages: Array.isArray(v) ? v : [] }),
   pushMessage: (m) => set((s) => ({ messages: [...s.messages, m] })),
-  setIsTyping: (isTyping) => set({ isTyping }),
+  replaceMessage: (tempId, realMsg) =>
+    set((s) => ({
+      messages: s.messages.map((m) => (m.id === tempId ? realMsg : m)),
+    })),
+  setConvTyping: (convId, typing) =>
+    set((s) => {
+      const next = { ...s.typingByConv };
+      if (typing) next[convId] = true;
+      else delete next[convId];
+      return { typingByConv: next };
+    }),
+  markConvUnread: (convId) =>
+    set((s) => ({ unreadByConv: { ...s.unreadByConv, [convId]: true } })),
+  clearConvUnread: (convId) =>
+    set((s) => {
+      const next = { ...s.unreadByConv };
+      delete next[convId];
+      return { unreadByConv: next };
+    }),
 
   setNotes: (v) => set({ notes: Array.isArray(v) ? v : [] }),
   upsertNote: (note) =>

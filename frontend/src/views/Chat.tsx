@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { chatAPI } from "../api/client";
 import { useStore } from "../store/useStore";
 import type { Message } from "../types";
@@ -14,6 +15,11 @@ import {
   MicOff,
   Volume2,
   VolumeX,
+  Database,
+  Cpu,
+  Network,
+  Bell,
+  X,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -27,9 +33,14 @@ export default function Chat() {
   const [listening, setListening] = useState(false);
   const [loadingConvs, setLoadingConvs] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
+  const [toast, setToast] = useState<{ convId: string; title: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<any>(null);
+
+  const isActiveTyping = Boolean(
+    store.activeConvId && store.typingByConv[store.activeConvId],
+  );
 
   // Carrega conversas ao montar
   useEffect(() => {
@@ -39,20 +50,27 @@ export default function Chat() {
     });
   }, []);
 
-  // Carrega mensagens quando a conversa ativa muda
+  // Carrega mensagens quando a conversa ativa muda (protegido contra race condition)
   useEffect(() => {
-    if (!store.activeConvId) return;
+    const convId = store.activeConvId;
+    if (!convId) return;
+    let cancelled = false;
     setLoadingMsgs(true);
-    chatAPI.getMessages(store.activeConvId).then((r) => {
-      store.setMessages(r.data);
-      setLoadingMsgs(false);
+    chatAPI.getMessages(convId).then((r) => {
+      if (!cancelled && useStore.getState().activeConvId === convId) {
+        store.setMessages(r.data);
+        setLoadingMsgs(false);
+      }
     });
+    return () => {
+      cancelled = true;
+    };
   }, [store.activeConvId]);
 
   // Auto-scroll
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [store.messages, store.isTyping]);
+  }, [store.messages, isActiveTyping]);
 
   const newConversation = async () => {
     const r = await chatAPI.createConversation();
@@ -70,40 +88,71 @@ export default function Chat() {
 
   const send = async () => {
     const text = input.trim();
-    if (!text || !store.activeConvId || store.isTyping) return;
+    const targetConvId = store.activeConvId;
+    if (!text || !targetConvId || store.typingByConv[targetConvId]) return;
+
     setInput("");
-    store.setIsTyping(true);
+    const tempId = `temp-${Date.now()}`;
+    store.pushMessage({
+      id: tempId,
+      conversation_id: targetConvId,
+      role: "user",
+      content: text,
+      created_at: new Date().toISOString(),
+    });
+    store.setConvTyping(targetConvId, true);
+
     try {
-      const r = await chatAPI.send(store.activeConvId, text);
-      store.pushMessage(r.data.user_message);
-      store.pushMessage(r.data.assistant_message);
-      // Atualiza o título da conversa na barra lateral
-      store.updateConversation({
-        ...store.conversations.find((c) => c.id === store.activeConvId)!,
-        title:
-          r.data.user_message.content.slice(0, 45) +
-          (r.data.user_message.content.length > 45 ? "…" : ""),
-        updated_at: new Date().toISOString(),
-      });
-      // TTS
-      if (ttsOn && "speechSynthesis" in window) {
+      const r = await chatAPI.send(targetConvId, text);
+      const currentState = useStore.getState();
+      const targetConv = currentState.conversations.find((c) => c.id === targetConvId);
+      const resolvedTitle =
+        targetConv && targetConv.title !== "New Conversation"
+          ? targetConv.title
+          : r.data.user_message.content.slice(0, 45) +
+            (r.data.user_message.content.length > 45 ? "…" : "");
+
+      if (targetConv) {
+        currentState.updateConversation({
+          ...targetConv,
+          title: resolvedTitle,
+          updated_at: new Date().toISOString(),
+        });
+      }
+
+      // So injeta na tela se o usuario AINDA estiver nessa mesma conversa
+      if (currentState.activeConvId === targetConvId) {
+        currentState.replaceMessage(tempId, r.data.user_message);
+        currentState.pushMessage(r.data.assistant_message);
+      } else {
+        // Usuario mudou de chat -> marca como nao lido e dispara notificacao HUD
+        currentState.markConvUnread(targetConvId);
+        setToast({ convId: targetConvId, title: resolvedTitle });
+      }
+
+      // TTS apenas se o usuario ainda estiver no chat ativo
+      if (ttsOn && currentState.activeConvId === targetConvId && "speechSynthesis" in window) {
         const utt = new SpeechSynthesisUtterance(
           r.data.assistant_message.content,
         );
+        utt.lang = "pt-BR";
         utt.rate = 1.05;
         window.speechSynthesis.speak(utt);
       }
     } catch {
-      store.pushMessage({
-        id: Date.now().toString(),
-        conversation_id: store.activeConvId,
-        role: "assistant",
-        content:
-          "⚠ Failed to reach J.A.R.B.A.S. backend. Is the server running?",
-        created_at: new Date().toISOString(),
-      });
+      const currentState = useStore.getState();
+      if (currentState.activeConvId === targetConvId) {
+        currentState.pushMessage({
+          id: Date.now().toString(),
+          conversation_id: targetConvId,
+          role: "assistant",
+          content:
+            "Falha ao conectar ao backend do J.A.R.B.A.S. Verifique se o servidor e o Ollama estão ativos.",
+          created_at: new Date().toISOString(),
+        });
+      }
     } finally {
-      store.setIsTyping(false);
+      useStore.getState().setConvTyping(targetConvId, false);
     }
   };
 
@@ -166,33 +215,74 @@ export default function Chat() {
               No conversations
             </p>
           ) : (
-            store.conversations.map((c) => (
-              <div
-                key={c.id}
-                onClick={() => store.setActiveConv(c.id)}
-                className={`group flex items-center gap-2 px-3 py-2.5 rounded-lg cursor-pointer
-                              transition-all ${
-                                store.activeConvId === c.id
-                                  ? "bg-j-cyan/10 border border-j-cyan/20 text-j-cyan"
-                                  : "border border-transparent text-j-muted hover:bg-j-hover hover:text-j-text"
-                              }`}
-              >
-                <MessageSquare className="w-3.5 h-3.5 flex-shrink-0" />
-                <span className="text-xs flex-1 truncate">{c.title}</span>
-                <button
-                  onClick={(e) => deleteConversation(c.id, e)}
-                  className="opacity-0 group-hover:opacity-100 hover:text-red-400 transition-all"
+            store.conversations.map((c) => {
+              const isConvTyping = Boolean(store.typingByConv[c.id]);
+              const isConvUnread = Boolean(store.unreadByConv[c.id]);
+              return (
+                <div
+                  key={c.id}
+                  onClick={() => store.setActiveConv(c.id)}
+                  className={`group flex items-center gap-2 px-3 py-2.5 rounded-lg cursor-pointer
+                                transition-all ${
+                                  store.activeConvId === c.id
+                                    ? "bg-j-cyan/10 border border-j-cyan/20 text-j-cyan"
+                                    : "border border-transparent text-j-muted hover:bg-j-hover hover:text-j-text"
+                                }`}
                 >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              </div>
-            ))
+                  {isConvTyping ? (
+                    <Loader2 className="w-3.5 h-3.5 flex-shrink-0 animate-spin text-j-purpleBright" />
+                  ) : (
+                    <MessageSquare className="w-3.5 h-3.5 flex-shrink-0" />
+                  )}
+                  <span className="text-xs flex-1 truncate">{c.title}</span>
+                  {isConvUnread && !isConvTyping && (
+                    <span
+                      className="w-2 h-2 rounded-full bg-j-purpleBright flex-shrink-0 animate-core-pulse"
+                      title="Nova resposta disponível"
+                    />
+                  )}
+                  <button
+                    onClick={(e) => deleteConversation(c.id, e)}
+                    className="opacity-0 group-hover:opacity-100 hover:text-red-400 transition-all"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })
           )}
         </div>
       </div>
 
       {/*  Chat area  */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="relative flex-1 flex flex-col min-w-0">
+        {/* Notificacao HUD quando outro chat termina em segundo plano */}
+        {toast && (
+          <div className="absolute top-4 right-5 z-30 hud-panel rounded-lg px-4 py-3 flex items-center gap-3 max-w-sm animate-hud-enter">
+            <Bell className="w-4 h-4 text-j-purpleBright flex-shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-mono text-j-purpleBright tracking-wider">
+                RESPOSTA PRONTA
+              </p>
+              <p className="text-xs text-white truncate">{toast.title}</p>
+            </div>
+            <button
+              onClick={() => {
+                store.setActiveConv(toast.convId);
+                setToast(null);
+              }}
+              className="px-2.5 py-1 rounded bg-j-purple/20 hover:bg-j-purple/30 text-j-purpleBright text-[11px] font-mono border border-j-purple/40"
+            >
+              Abrir
+            </button>
+            <button
+              onClick={() => setToast(null)}
+              className="text-j-muted hover:text-j-text"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {!store.activeConvId ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-5 text-center p-8 animate-hud-enter">
             <JarbasCore size="lg" active />
@@ -231,7 +321,7 @@ export default function Chat() {
                 store.messages.map((m) => <Bubble key={m.id} msg={m} />)
               )}
 
-              {store.isTyping && (
+              {isActiveTyping && (
                 <div className="flex gap-3 items-start animate-hud-enter">
                   <Avatar assistant />
                   <div className="hud-panel rounded-lg px-4 py-3 flex items-center gap-3">
@@ -309,12 +399,12 @@ export default function Chat() {
                   {/* Enviar */}
                   <button
                     onClick={send}
-                    disabled={!input.trim() || store.isTyping}
+                    disabled={!input.trim() || isActiveTyping}
                     className="p-2 rounded-lg bg-j-cyan/10 hover:bg-j-cyan/20 text-j-cyan
                                transition-all border border-j-cyan/20
                                disabled:opacity-30 disabled:cursor-not-allowed"
                   >
-                    {store.isTyping ? (
+                    {isActiveTyping ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <Send className="w-4 h-4" />
@@ -354,13 +444,16 @@ function Avatar({ assistant = false }: { assistant?: boolean }) {
 
 function Bubble({ msg }: { msg: Message }) {
   const isUser = msg.role === "user";
+  const navigate = useNavigate();
+  const sources = msg.sources || [];
+
   return (
     <div
       className={`flex gap-3 items-start ${isUser ? "flex-row-reverse" : ""}`}
     >
       <Avatar assistant={!isUser} />
       <div
-        className={`max-w-[80%] flex flex-col gap-1 ${isUser ? "items-end" : "items-start"}`}
+        className={`max-w-[80%] flex flex-col gap-1.5 ${isUser ? "items-end" : "items-start"}`}
       >
         <div
           className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
@@ -370,6 +463,45 @@ function Bubble({ msg }: { msg: Message }) {
           }`}
         >
           {isUser ? msg.content : <MarkdownViewer content={msg.content} />}
+
+          {/* Rodape deterministico de origem / fontes da resposta */}
+          {!isUser && (
+            <div className="mt-3 pt-2.5 border-t border-j-border/80 flex flex-wrap items-center gap-1.5">
+              {sources.length > 0 ? (
+                <>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-mono tracking-wider text-j-purpleBright mr-1">
+                    <Database className="w-3 h-3" />
+                    FONTES DO COFRE:
+                  </span>
+                  {sources.map((src) => (
+                    <button
+                      key={`${src.id}-${src.via}`}
+                      type="button"
+                      onClick={() => navigate(`/knowledge?item=${encodeURIComponent(src.id)}`)}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${
+                        src.via === "graph"
+                          ? "bg-j-surface text-j-muted border-j-border hover:border-j-purple/50 hover:text-j-purpleBright"
+                          : "bg-j-purple/15 text-j-purpleBright border-j-purple/40 hover:bg-j-purple/25"
+                      }`}
+                      title={
+                        src.via === "graph"
+                          ? `Puxado via grafo (${src.link_type || "link"}) — clique para abrir`
+                          : `Match direto no Cofre (${src.item_type}) — clique para abrir`
+                      }
+                    >
+                      {src.via === "graph" && <Network className="w-2.5 h-2.5" />}
+                      <span>{src.title}</span>
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-mono tracking-wider text-j-muted">
+                  <Cpu className="w-3 h-3 text-j-dim" />
+                  ORIGEM // CONHECIMENTO INTERNO (LLAMA3 LOCAL)
+                </span>
+              )}
+            </div>
+          )}
         </div>
         <span className="text-[10px] text-j-dim px-1">
           {formatDistanceToNow(new Date(msg.created_at), { addSuffix: true, locale: ptBR })}

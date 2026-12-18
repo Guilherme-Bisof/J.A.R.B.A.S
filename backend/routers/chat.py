@@ -1,7 +1,8 @@
+import json
 import os
 import re
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional, Tuple
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlmodel import Session, select, or_
 from pydantic import BaseModel
@@ -37,9 +38,27 @@ def _get_item_text(item: KnowledgeItem, backend_root: str) -> str:
     return item.content or ""
 
 
-def buscar_contexto_avancado(session: Session, pergunta: str) -> str:
+def _serialize_message(msg: Message) -> dict:
+    try:
+        sources = json.loads(msg.sources_json or "[]")
+        if not isinstance(sources, list):
+            sources = []
+    except Exception:
+        sources = []
+    return {
+        "id": msg.id,
+        "conversation_id": msg.conversation_id,
+        "role": msg.role,
+        "content": msg.content,
+        "sources": sources,
+        "created_at": msg.created_at.isoformat(),
+    }
+
+
+def buscar_contexto_com_fontes(session: Session, pergunta: str) -> Tuple[str, List[dict]]:
     """
     RAG local com FTS5 (BM25 + sem acentos) + expansao de 1 salto no grafo (KnowledgeLink).
+    Retorna (contexto_text, sources_list).
     """
     backend_root = os.path.dirname(os.path.dirname(__file__))
 
@@ -55,7 +74,7 @@ def buscar_contexto_avancado(session: Session, pergunta: str) -> str:
             if len(p) > 3 and p.lower() not in STOPWORDS_PT_EN
         ]
         if not palavras_chave:
-            return ""
+            return "", []
         for item in session.exec(select(KnowledgeItem)).all():
             texto = _get_item_text(item, backend_root)
             if any(p in f"{item.title} {texto}".lower() for p in palavras_chave):
@@ -64,7 +83,7 @@ def buscar_contexto_avancado(session: Session, pergunta: str) -> str:
                     break
 
     if not primary_items:
-        return ""
+        return "", []
 
     primary_ids = {item.id for item in primary_items}
     primary_titles = {item.id: item.title for item in primary_items}
@@ -91,11 +110,18 @@ def buscar_contexto_avancado(session: Session, pergunta: str) -> str:
         if len(neighbor_entries) >= 5:
             break
 
-    # 3. Montagem do contexto estruturado
+    # 3. Montagem do contexto estruturado + metadados de fontes
+    sources: List[dict] = []
     partes = ["=== FONTES PRINCIPAIS (COFRE) ==="]
     for item in primary_items:
         texto = _get_item_text(item, backend_root)[:8000]
         partes.append(f"[{item.item_type.upper()}: {item.title}]\n{texto}\n")
+        sources.append({
+            "id": item.id,
+            "title": item.title,
+            "item_type": item.item_type,
+            "via": "direct",
+        })
 
     if neighbor_entries:
         partes.append("=== CONTEXTO RELACIONADO (GRAFO DE CONHECIMENTO) ===")
@@ -104,8 +130,20 @@ def buscar_contexto_avancado(session: Session, pergunta: str) -> str:
             partes.append(
                 f"[{neighbor.item_type.upper()}: {neighbor.title}] (Conectado a '{via_title}' via {link_type})\n{texto}\n"
             )
+            sources.append({
+                "id": neighbor.id,
+                "title": neighbor.title,
+                "item_type": neighbor.item_type,
+                "via": "graph",
+                "link_type": link_type,
+            })
 
-    return "\n".join(partes)
+    return "\n".join(partes), sources
+
+
+def buscar_contexto_avancado(session: Session, pergunta: str) -> str:
+    contexto, _sources = buscar_contexto_com_fontes(session, pergunta)
+    return contexto
 
 #  ROTAS DO CHAT 
 
@@ -142,7 +180,10 @@ def delete_conversation(conv_id: str, session: Session = Depends(get_session)):
 
 @router.get("/conversations/{conv_id}/messages")
 def get_messages(conv_id: str, session: Session = Depends(get_session)):
-    return session.exec(select(Message).where(Message.conversation_id == conv_id).order_by(Message.created_at.asc())).all()
+    msgs = session.exec(
+        select(Message).where(Message.conversation_id == conv_id).order_by(Message.created_at.asc())
+    ).all()
+    return [_serialize_message(m) for m in msgs]
 
 @router.post("/send", response_model=SendResponse)
 def send_message(req: SendRequest, session: Session = Depends(get_session)):
@@ -158,7 +199,7 @@ def send_message(req: SendRequest, session: Session = Depends(get_session)):
     history = session.exec(select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at.asc())).all()
     ai_messages = [{"role": msg.role, "content": msg.content} for msg in history]
 
-    contexto_text = buscar_contexto_avancado(session, req.content)
+    contexto_text, sources = buscar_contexto_com_fontes(session, req.content)
     
     if contexto_text:
         pergunta_original = ai_messages[-1]["content"]
@@ -177,7 +218,12 @@ PERGUNTA DO USUÁRIO:
     provider = OllamaProvider(base_url=OLLAMA_BASE_URL, model=OLLAMA_MODEL)
     ai_content = provider.generate_chat_response(messages=ai_messages, system_prompt=SYSTEM_PROMPT)
 
-    asst_msg = Message(conversation_id=conv.id, role="assistant", content=ai_content)
+    asst_msg = Message(
+        conversation_id=conv.id,
+        role="assistant",
+        content=ai_content,
+        sources_json=json.dumps(sources, ensure_ascii=False),
+    )
     session.add(asst_msg)
     
     if conv.title == "New Conversation":
@@ -189,12 +235,6 @@ PERGUNTA DO USUÁRIO:
     session.refresh(asst_msg)
 
     return SendResponse(
-        user_message={
-            "id": user_msg.id, "role": user_msg.role, 
-            "content": user_msg.content, "created_at": user_msg.created_at.isoformat()
-        },
-        assistant_message={
-            "id": asst_msg.id, "role": asst_msg.role, 
-            "content": asst_msg.content, "created_at": asst_msg.created_at.isoformat()
-        }
+        user_message=_serialize_message(user_msg),
+        assistant_message=_serialize_message(asst_msg),
     )

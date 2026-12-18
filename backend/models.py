@@ -86,4 +86,5 @@ class Message(SQLModel, table=True):
     conversation_id: str = Field(index=True, foreign_key="conversation.id")
     role: str  # "user" | "assistant" | "system"
     content: str
+    sources_json: str = "[]"
     created_at: datetime = Field(default_factory=utc_now)
