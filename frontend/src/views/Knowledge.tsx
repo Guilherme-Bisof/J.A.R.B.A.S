@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
-import { vaultAPI, linksAPI, documentsAPI, intelligenceAPI } from "../api/client";
+import {
+  vaultAPI,
+  linksAPI,
+  documentsAPI,
+  intelligenceAPI,
+  categoriesAPI,
+  tagsAPI,
+} from "../api/client";
 import { useStore } from "../store/useStore";
-import type { Knowledge, KnowledgeLink } from "../types";
+import type { Knowledge, KnowledgeLink, CategoryItem, TagItem } from "../types";
 import {
   Library,
   Plus,
@@ -17,16 +24,21 @@ import {
   Star,
   Search,
   Upload,
-  FileText,
   BrainCircuit,
   Loader2,
   Send,
   MessageSquare,
+  SlidersHorizontal,
+  Eye,
+  ArrowUpRight,
+  ArrowDownLeft,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
+import MarkdownViewer from "../components/MarkdownViewer";
+import TaxonomyModal from "../components/TaxonomyModal";
 
-type DraftKnowledge = Omit<Knowledge, "id" | "created_at" | "updated_at">;
+type DraftKnowledge = Omit<Knowledge, "id" | "created_at" | "updated_at" | "snippet">;
 const EMPTY_DRAFT: DraftKnowledge = {
   title: "",
   category: "general",
@@ -38,46 +50,127 @@ const EMPTY_DRAFT: DraftKnowledge = {
   project_id: null,
 };
 
+const TYPE_FILTERS = [
+  { value: "all", label: "Todos" },
+  { value: "note", label: "Notas" },
+  { value: "memory", label: "Memórias" },
+  { value: "document", label: "Documentos" },
+  { value: "fact", label: "Fatos" },
+] as const;
+
+/** Renderiza snippet FTS5 com <mark>...</mark> de forma segura sem dangerouslySetInnerHTML */
+function HighlightedSnippet({ snippet }: { snippet: string }) {
+  const parts = snippet.split(/(<mark>.*?<\/mark>)/g);
+  return (
+    <p className="text-xs text-j-muted line-clamp-3 mb-2 leading-relaxed">
+      {parts.map((part, idx) => {
+        if (part.startsWith("<mark>") && part.endsWith("</mark>")) {
+          return (
+            <mark
+              key={idx}
+              className="bg-j-purple/25 text-j-purpleBright px-0.5 rounded font-medium"
+            >
+              {part.slice(6, -7)}
+            </mark>
+          );
+        }
+        return <span key={idx}>{part}</span>;
+      })}
+    </p>
+  );
+}
+
 export default function KnowledgeView() {
   const store = useStore();
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
+  const [previewDraft, setPreviewDraft] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftKnowledge>(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
-  const [search, setSearch] = useState("");
 
-  //  Estado do Visualizador 
+  // Busca FTS5 e filtros
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [tagFilter, setTagFilter] = useState("all");
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [tagsList, setTagsList] = useState<TagItem[]>([]);
+  const [showTaxonomy, setShowTaxonomy] = useState(false);
+  const [allVaultItems, setAllVaultItems] = useState<Knowledge[]>([]);
+
+  // Estado do Visualizador e Links
   const [selectedItem, setSelectedItem] = useState<Knowledge | null>(null);
   const [itemLinks, setItemLinks] = useState<KnowledgeLink[]>([]);
   const [loadingLinks, setLoadingLinks] = useState(false);
+  const [newLinkTargetId, setNewLinkTargetId] = useState("");
+  const [newLinkType, setNewLinkType] = useState("reference");
+  const [savingLink, setSavingLink] = useState(false);
 
-  //  Estado de Inteligência 
+  // Estado de Inteligencia & Upload
   const [processingAI, setProcessingAI] = useState(false);
-
-  //  Estado de Upload 
   const [uploading, setUploading] = useState(false);
-
-  //  Estado do Analyzer e Relationship Engine 
   const [analyzerInput, setAnalyzerInput] = useState("");
   const [analyzerAnswer, setAnalyzerAnswer] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [mappingGlobal, setMappingGlobal] = useState(false);
 
-  useEffect(() => {
-    vaultAPI.getAll().then((res) => {
+  const loadTaxonomy = async () => {
+    try {
+      const [cRes, tRes, allRes] = await Promise.all([
+        categoriesAPI.getAll(),
+        tagsAPI.getAll(),
+        vaultAPI.getAll(),
+      ]);
+      setCategories(cRes.data);
+      setTagsList(tRes.data);
+      setAllVaultItems(allRes.data);
+    } catch {
+      // ignora erro silencioso
+    }
+  };
+
+  const fetchFiltered = async (
+    q = search,
+    t = typeFilter,
+    c = categoryFilter,
+    tg = tagFilter,
+  ) => {
+    setLoading(true);
+    try {
+      const res = await vaultAPI.search({
+        q: q.trim() || undefined,
+        item_type: t !== "all" ? t : undefined,
+        category: c !== "all" ? c : undefined,
+        tag: tg !== "all" ? tg : undefined,
+      });
       store.setKnowledge(res.data);
+    } finally {
       setLoading(false);
-    });
+    }
+  };
+
+  useEffect(() => {
+    loadTaxonomy();
   }, []);
 
-  //  Funções de CRUD 
+  // Debounce na busca FTS5 e filtros
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchFiltered(search, typeFilter, categoryFilter, tagFilter);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [search, typeFilter, categoryFilter, tagFilter]);
+
+  // Funcoes de CRUD
   const openCreate = () => {
     setEditId(null);
     setDraft(EMPTY_DRAFT);
+    setPreviewDraft(false);
     setShowForm(true);
     setSelectedItem(null);
   };
+
   const openEdit = (k: Knowledge) => {
     setEditId(k.id);
     setDraft({
@@ -90,6 +183,7 @@ export default function KnowledgeView() {
       importance: k.importance || 5,
       project_id: k.project_id,
     });
+    setPreviewDraft(false);
     setShowForm(true);
     setSelectedItem(null);
   };
@@ -107,6 +201,7 @@ export default function KnowledgeView() {
       }
       setShowForm(false);
       setDraft(EMPTY_DRAFT);
+      loadTaxonomy();
     } finally {
       setSaving(false);
     }
@@ -122,16 +217,18 @@ export default function KnowledgeView() {
     }
     store.removeKnowledge(id);
     if (selectedItem?.id === id) setSelectedItem(null);
+    loadTaxonomy();
   };
 
-  //  Upload de Documento 
+  // Upload de Documento
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files?.length) return;
     setUploading(true);
     try {
       const res = await documentsAPI.upload(e.target.files[0]);
       store.upsertKnowledge(res.data);
-    } catch (err) {
+      loadTaxonomy();
+    } catch {
       alert("Erro ao enviar documento.");
     } finally {
       setUploading(false);
@@ -139,34 +236,31 @@ export default function KnowledgeView() {
     }
   };
 
-  //  Processamento Local de Inteligência 
+  // Processamento Local de Inteligencia
   const handleProcessAI = async () => {
     if (!selectedItem) return;
     setProcessingAI(true);
     try {
       const res = await intelligenceAPI.process(selectedItem.id);
-      
-      // Atualiza o item local com a nova categoria e tags
       setSelectedItem(res.data.item);
       store.upsertKnowledge(res.data.item);
-      
-      // Recarrega o cofre inteiro para puxar os novos Fatos criados pelo J.A.R.B.A.S.
-      const vaultRes = await vaultAPI.getAll();
-      store.setKnowledge(vaultRes.data);
-      
-      // Recarrega os links para mostrar os novos fatos criados no painel
+      await fetchFiltered();
+      await loadTaxonomy();
       const linksRes = await linksAPI.getLinks(selectedItem.id);
       setItemLinks(linksRes.data);
-      
-      alert(`Processamento Local Finalizado!\nForam extraídos ${res.data.facts_created} fatos novos e as tags foram atualizadas.`);
+      alert(
+        `Processamento Local Finalizado!\nForam extraídos ${res.data.facts_created} fatos novos e as tags foram atualizadas.`,
+      );
     } catch (err: any) {
-      alert(`Falha no Ollama: ${err.response?.data?.detail || "Erro de conexão com o localhost:11434"}`);
+      alert(
+        `Falha no Ollama: ${err.response?.data?.detail || "Erro de conexão com o localhost:11434"}`,
+      );
     } finally {
       setProcessingAI(false);
     }
   };
 
-  //  Knowledge Analyzer 
+  // Knowledge Analyzer
   const handleAnalyze = async () => {
     if (!selectedItem || !analyzerInput.trim()) return;
     setAnalyzing(true);
@@ -175,16 +269,21 @@ export default function KnowledgeView() {
       const res = await intelligenceAPI.analyze(selectedItem.id, analyzerInput);
       setAnalyzerAnswer(res.data.answer);
     } catch (err: any) {
-      setAnalyzerAnswer("Erro ao analisar documento: " + (err.response?.data?.detail || err.message));
+      setAnalyzerAnswer(
+        "Erro ao analisar documento: " + (err.response?.data?.detail || err.message),
+      );
     } finally {
       setAnalyzing(false);
     }
   };
 
-  //  Funções do Visualizador 
+  // Visualizador e Links
   const openViewer = async (k: Knowledge) => {
     setSelectedItem(k);
     setShowForm(false);
+    setAnalyzerAnswer("");
+    setAnalyzerInput("");
+    setNewLinkTargetId("");
     setLoadingLinks(true);
     try {
       const res = await linksAPI.getLinks(k.id);
@@ -196,19 +295,43 @@ export default function KnowledgeView() {
     }
   };
 
-  //  Filtragem 
-  const filtered = store.knowledge.filter((k) => {
-    if (!search) return true;
-    const s = search.toLowerCase();
-    return (
-      k.title.toLowerCase().includes(s) ||
-      k.content.toLowerCase().includes(s) ||
-      (k.tags || "").toLowerCase().includes(s) ||
-      (k.category || "").toLowerCase().includes(s)
-    );
-  });
+  const handleWikiLinkClick = async (targetTitle: string) => {
+    const normalized = targetTitle.trim().toLowerCase();
+    const localMatch =
+      allVaultItems.find((i) => i.title.trim().toLowerCase() === normalized) ||
+      store.knowledge.find((i) => i.title.trim().toLowerCase() === normalized);
+    if (localMatch) {
+      openViewer(localMatch);
+      return;
+    }
+    alert(`Item "[[${targetTitle}]]" ainda não existe no Cofre.`);
+  };
 
-  //  Renderização de Tags como badges 
+  const handleAddLink = async () => {
+    if (!selectedItem || !newLinkTargetId) return;
+    setSavingLink(true);
+    try {
+      await linksAPI.create({
+        from_id: selectedItem.id,
+        to_id: newLinkTargetId,
+        link_type: newLinkType,
+      });
+      const res = await linksAPI.getLinks(selectedItem.id);
+      setItemLinks(res.data);
+      setNewLinkTargetId("");
+    } catch (err: any) {
+      alert(err.response?.data?.detail || "Erro ao criar link.");
+    } finally {
+      setSavingLink(false);
+    }
+  };
+
+  const handleDeleteLink = async (linkId: string) => {
+    if (!selectedItem) return;
+    await linksAPI.delete(linkId);
+    setItemLinks((prev) => prev.filter((l) => l.id !== linkId));
+  };
+
   const renderTags = (tagsStr: string) => {
     if (!tagsStr) return null;
     const tagList = tagsStr.split(",").map((t) => t.trim()).filter(Boolean);
@@ -227,7 +350,6 @@ export default function KnowledgeView() {
     );
   };
 
-  //  Tipo badge 
   const typeBadge = (type: string) => {
     const map: Record<string, { color: string; label: string }> = {
       note: { color: "text-blue-400 bg-blue-500/15 border-blue-500/20", label: "Nota" },
@@ -243,11 +365,14 @@ export default function KnowledgeView() {
     );
   };
 
-  //  Visualizador de Conteúdo  
+  // Visualizador de Conteudo
   if (selectedItem) {
+    const outgoingLinks = itemLinks.filter((l) => l.from_id === selectedItem.id);
+    const backlinks = itemLinks.filter((l) => l.to_id === selectedItem.id);
+    const linkCandidates = allVaultItems.filter((i) => i.id !== selectedItem.id);
+
     return (
       <div className="h-full flex flex-col p-6 overflow-y-auto animate-fade-in">
-        {/* Botão Voltar */}
         <button
           onClick={() => setSelectedItem(null)}
           className="flex items-center gap-1.5 text-j-muted hover:text-j-text text-sm mb-4 transition-colors w-fit"
@@ -255,8 +380,8 @@ export default function KnowledgeView() {
           <ChevronLeft className="w-4 h-4" /> Voltar ao Cofre
         </button>
 
-        {/* Cabeçalho do Item */}
-        <div className="bg-j-card border border-j-border rounded-xl p-6 mb-4">
+        {/* Cabecalho do Item */}
+        <div className="hud-panel rounded-lg p-6 mb-4">
           <div className="flex items-start justify-between mb-3">
             <div className="flex-1">
               <div className="flex items-center gap-2 mb-2">
@@ -270,7 +395,10 @@ export default function KnowledgeView() {
               <div className="flex items-center gap-3 text-[11px] text-j-muted">
                 <span className="flex items-center gap-1">
                   <Clock className="w-3 h-3" />
-                  {formatDistanceToNow(new Date(selectedItem.created_at), { addSuffix: true, locale: ptBR })}
+                  {formatDistanceToNow(new Date(selectedItem.updated_at || selectedItem.created_at), {
+                    addSuffix: true,
+                    locale: ptBR,
+                  })}
                 </span>
                 {selectedItem.importance > 0 && (
                   <span className="flex items-center gap-1">
@@ -287,9 +415,13 @@ export default function KnowledgeView() {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 text-xs font-semibold border border-indigo-500/20 transition-all disabled:opacity-50"
               >
                 {processingAI ? (
-                  <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Pensando...</>
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Pensando...
+                  </>
                 ) : (
-                  <><BrainCircuit className="w-3.5 h-3.5" /> J.A.R.B.A.S. Intel</>
+                  <>
+                    <BrainCircuit className="w-3.5 h-3.5" /> J.A.R.B.A.S. Intel
+                  </>
                 )}
               </button>
               <button
@@ -307,7 +439,6 @@ export default function KnowledgeView() {
             </div>
           </div>
 
-          {/* Tags */}
           {selectedItem.tags && (
             <div className="mt-3 pt-3 border-t border-j-border">
               {renderTags(selectedItem.tags)}
@@ -315,57 +446,163 @@ export default function KnowledgeView() {
           )}
         </div>
 
-        {/* Conteúdo  */}
-        <div className="bg-j-card border border-j-border rounded-xl p-6 mb-4 flex-1">
-          <h2 className="text-xs font-semibold text-j-muted uppercase tracking-wider mb-3">Conteúdo</h2>
-          <div className="text-sm text-j-text leading-relaxed whitespace-pre-wrap">
-            {selectedItem.content || <span className="text-j-muted italic">Sem conteúdo.</span>}
-          </div>
+        {/* Conteudo Markdown */}
+        <div className="hud-panel rounded-lg p-6 mb-4">
+          <h2 className="text-xs font-semibold text-j-muted uppercase tracking-wider mb-3">
+            Conteúdo
+          </h2>
+          {selectedItem.content ? (
+            <MarkdownViewer
+              content={selectedItem.content}
+              onWikiLinkClick={handleWikiLinkClick}
+            />
+          ) : (
+            <span className="text-sm text-j-muted italic">Sem conteúdo.</span>
+          )}
         </div>
 
-        {/* Painel de Links */}
-        <div className="bg-j-card border border-j-border rounded-xl p-5">
+        {/* Painel de Links e Backlinks */}
+        <div className="hud-panel rounded-lg p-5 mb-4">
           <h2 className="text-xs font-semibold text-j-muted uppercase tracking-wider mb-3 flex items-center gap-1.5">
-            <Link2 className="w-3.5 h-3.5" /> Links Conectados
+            <Link2 className="w-3.5 h-3.5" /> Conexões e Backlinks ({itemLinks.length})
           </h2>
+
+          {/* Adicionar link manual */}
+          <div className="flex gap-2 mb-4">
+            <select
+              value={newLinkTargetId}
+              onChange={(e) => setNewLinkTargetId(e.target.value)}
+              className="flex-1 bg-j-hover border border-j-border rounded-lg px-3 py-1.5 text-xs text-j-text outline-none"
+            >
+              <option value="">Conectar com outro item...</option>
+              {linkCandidates.map((c) => (
+                <option key={c.id} value={c.id} className="bg-j-card">
+                  [{c.item_type}] {c.title}
+                </option>
+              ))}
+            </select>
+            <select
+              value={newLinkType}
+              onChange={(e) => setNewLinkType(e.target.value)}
+              className="bg-j-hover border border-j-border rounded-lg px-2.5 py-1.5 text-xs text-j-text outline-none"
+            >
+              <option value="reference">reference</option>
+              <option value="related">related</option>
+              <option value="parent">parent</option>
+              <option value="child">child</option>
+            </select>
+            <button
+              onClick={handleAddLink}
+              disabled={!newLinkTargetId || savingLink}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-j-amber/10 hover:bg-j-amber/20 text-j-amber text-xs font-medium border border-j-amber/20 disabled:opacity-40"
+            >
+              <Plus className="w-3.5 h-3.5" /> Vincular
+            </button>
+          </div>
+
           {loadingLinks ? (
             <p className="text-xs text-j-muted">Carregando links...</p>
           ) : itemLinks.length === 0 ? (
-            <p className="text-xs text-j-muted italic">Nenhum link conectado a este item.</p>
+            <p className="text-xs text-j-muted italic">
+              Nenhum link conectado. Use [[Título]] no texto ou vincule manualmente acima.
+            </p>
           ) : (
-            <div className="grid gap-2">
-              {itemLinks.map((link) => (
-                <button
-                  key={link.id}
-                  onClick={() => {
-                    const target = store.knowledge.find(
-                      (k) => k.id === (link.from_id === selectedItem.id ? link.to_id : link.from_id)
-                    );
-                    if (target) openViewer(target);
-                  }}
-                  className="flex items-center justify-between bg-j-hover rounded-lg px-3 py-2 text-left hover:bg-j-amber/5 hover:border-j-amber/20 border border-transparent transition-all group"
-                >
-                  <div className="flex items-center gap-2">
-                    <Link2 className="w-3 h-3 text-j-amber" />
-                    <span className="text-sm text-j-text group-hover:text-white transition-colors">
-                      {link.linked_title}
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-j-muted px-1.5 py-0.5 rounded bg-j-card">
-                    {link.link_type}
-                  </span>
-                </button>
-              ))}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-[11px] font-semibold text-j-muted mb-2 flex items-center gap-1">
+                  <ArrowUpRight className="w-3 h-3 text-j-amber" /> Links de Saída ({outgoingLinks.length})
+                </p>
+                <div className="space-y-1.5">
+                  {outgoingLinks.length === 0 ? (
+                    <p className="text-[11px] text-j-dim italic">Nenhum</p>
+                  ) : (
+                    outgoingLinks.map((link) => (
+                      <div
+                        key={link.id}
+                        className="flex items-center justify-between bg-j-hover rounded-lg px-3 py-2 border border-transparent hover:border-j-amber/20 group"
+                      >
+                        <button
+                          onClick={() => {
+                            const target = allVaultItems.find((k) => k.id === link.to_id);
+                            if (target) openViewer(target);
+                          }}
+                          className="flex items-center gap-2 text-left min-w-0 flex-1"
+                        >
+                          <Link2 className="w-3 h-3 text-j-amber flex-shrink-0" />
+                          <span className="text-xs text-j-text group-hover:text-white truncate">
+                            {link.linked_title}
+                          </span>
+                        </button>
+                        <div className="flex items-center gap-1.5 ml-2">
+                          <span className="text-[10px] text-j-muted px-1.5 py-0.5 rounded bg-j-card">
+                            {link.link_type}
+                          </span>
+                          <button
+                            onClick={() => handleDeleteLink(link.id)}
+                            className="opacity-0 group-hover:opacity-100 text-j-muted hover:text-red-400"
+                            title="Remover link"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-semibold text-j-muted mb-2 flex items-center gap-1">
+                  <ArrowDownLeft className="w-3 h-3 text-j-cyan" /> Backlinks ({backlinks.length})
+                </p>
+                <div className="space-y-1.5">
+                  {backlinks.length === 0 ? (
+                    <p className="text-[11px] text-j-dim italic">Nenhum</p>
+                  ) : (
+                    backlinks.map((link) => (
+                      <div
+                        key={link.id}
+                        className="flex items-center justify-between bg-j-hover rounded-lg px-3 py-2 border border-transparent hover:border-j-cyan/20 group"
+                      >
+                        <button
+                          onClick={() => {
+                            const target = allVaultItems.find((k) => k.id === link.from_id);
+                            if (target) openViewer(target);
+                          }}
+                          className="flex items-center gap-2 text-left min-w-0 flex-1"
+                        >
+                          <Link2 className="w-3 h-3 text-j-cyan flex-shrink-0" />
+                          <span className="text-xs text-j-text group-hover:text-white truncate">
+                            {link.linked_title}
+                          </span>
+                        </button>
+                        <div className="flex items-center gap-1.5 ml-2">
+                          <span className="text-[10px] text-j-muted px-1.5 py-0.5 rounded bg-j-card">
+                            {link.link_type}
+                          </span>
+                          <button
+                            onClick={() => handleDeleteLink(link.id)}
+                            className="opacity-0 group-hover:opacity-100 text-j-muted hover:text-red-400"
+                            title="Remover link"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </div>
 
-        {/*  Knowledge Analyzer (Ollama)  */}
-        <div className="bg-j-card border border-j-border rounded-xl p-5 mb-8">
-          <h2 className="text-xs font-semibold text-indigo-400 uppercase tracking-wider mb-4 flex items-center gap-1.5">
+        {/* Knowledge Analyzer (Ollama) */}
+        <div className="hud-panel rounded-lg p-5 mb-8">
+          <h2 className="text-xs font-mono font-semibold text-j-purpleBright uppercase tracking-[0.14em] mb-4 flex items-center gap-1.5">
             <MessageSquare className="w-4 h-4" /> Knowledge Analyzer
           </h2>
-          
+
           <div className="flex gap-2 items-end bg-j-surface border border-j-border rounded-xl p-2 mb-4 focus-within:border-indigo-500/50 transition-colors">
             <textarea
               value={analyzerInput}
@@ -390,90 +627,172 @@ export default function KnowledgeView() {
             </button>
           </div>
 
-          {/* Resposta do Analyzer */}
           {analyzing && (
             <div className="flex items-center gap-2 text-indigo-400 text-sm p-4 bg-indigo-500/5 rounded-xl border border-indigo-500/10">
-              <Loader2 className="w-4 h-4 animate-spin" /> 
+              <Loader2 className="w-4 h-4 animate-spin" />
               Analisando documento...
             </div>
           )}
-          
+
           {!analyzing && analyzerAnswer && (
-            <div className="p-4 bg-indigo-500/5 rounded-xl border border-indigo-500/10 text-sm text-j-text leading-relaxed whitespace-pre-wrap">
-              {analyzerAnswer}
+            <div className="p-4 bg-indigo-500/5 rounded-xl border border-indigo-500/10">
+              <MarkdownViewer content={analyzerAnswer} onWikiLinkClick={handleWikiLinkClick} />
             </div>
           )}
         </div>
-
       </div>
     );
   }
 
-  //  LISTA / GRID  
+  // LISTA / GRID
   return (
     <div className="h-full flex flex-col p-6 overflow-y-auto">
+      {showTaxonomy && (
+        <TaxonomyModal
+          onClose={() => setShowTaxonomy(false)}
+          onChanged={() => {
+            loadTaxonomy();
+            fetchFiltered();
+          }}
+        />
+      )}
+
       {/* Header */}
-      <div className="mb-6">
+      <div className="mb-5">
         <div className="flex items-center justify-between mb-4">
           <h1 className="text-xl font-bold text-white flex items-center gap-2">
-            <Library className="w-5 h-5 text-j-amber" /> Knowledge Vault
+            <Library className="w-5 h-5 text-j-purpleBright" /> Knowledge Vault
           </h1>
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowTaxonomy(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-j-card hover:bg-j-hover text-j-text text-xs font-medium border border-j-border transition-all"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-j-purpleBright" />
+              Categorias & Tags
+            </button>
             <button
               onClick={async () => {
                 try {
                   setMappingGlobal(true);
                   const res = await intelligenceAPI.runGlobalRelationships();
-                  alert(`Mapeamento concluído! Novas conexões neurais descobertas: ${res.data.new_connections}`);
-                  vaultAPI.getAll().then((r) => store.setKnowledge(r.data)); // refresh
-                } catch (e) {
+                  alert(
+                    `Mapeamento concluído! Novas conexões neurais descobertas: ${res.data.new_connections}`,
+                  );
+                  await fetchFiltered();
+                } catch {
                   alert("Erro ao mapear conexões.");
                 } finally {
                   setMappingGlobal(false);
                 }
               }}
               disabled={mappingGlobal}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-pink-500/10 hover:bg-pink-500/20 text-pink-400 text-sm font-medium border border-pink-500/20 transition-all disabled:opacity-50"
+              className="flex items-center gap-2 px-3 py-2 rounded-lg bg-j-hover hover:bg-j-purple/20 text-j-purpleBright text-xs font-medium border border-j-purple/30 transition-all disabled:opacity-50"
             >
-              {mappingGlobal ? <Loader2 className="w-4 h-4 animate-spin" /> : <BrainCircuit className="w-4 h-4" />}
+              {mappingGlobal ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BrainCircuit className="w-3.5 h-3.5" />}
               {mappingGlobal ? "Mapeando..." : "Mapear Cérebro"}
             </button>
             <button
               onClick={openCreate}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-j-amber/10 hover:bg-j-amber/20 text-j-amber text-sm font-medium border border-j-amber/20 transition-all"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-j-purple/20 hover:bg-j-purple/30 text-white text-xs font-medium border border-j-purple/50 transition-all"
             >
-              <Plus className="w-4 h-4" /> Novo Registro
+              <Plus className="w-3.5 h-3.5" /> Novo Registro
             </button>
-            <label className="flex items-center gap-2 px-4 py-2 rounded-lg bg-violet-500/10 hover:bg-violet-500/20 text-violet-400 text-sm font-medium border border-violet-500/20 transition-all cursor-pointer">
-              <Upload className="w-4 h-4" />
+            <label className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-j-card hover:bg-j-hover text-j-purpleBright text-xs font-medium border border-j-border hover:border-j-purple/40 transition-all cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
               {uploading ? "Enviando..." : "Upload PDF/TXT"}
-              <input type="file" className="hidden" accept=".pdf,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css" onChange={handleUpload} />
+              <input
+                type="file"
+                className="hidden"
+                accept=".pdf,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css"
+                onChange={handleUpload}
+              />
             </label>
           </div>
         </div>
 
-        {/* Barra de busca */}
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-j-muted" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar no cofre..."
-            className="w-full bg-j-card border border-j-border rounded-lg pl-10 pr-3 py-2.5 text-sm text-j-text outline-none focus:border-j-amber/30 transition-colors"
-          />
+        {/* Barra de busca FTS5 + Filtros */}
+        <div className="space-y-2.5">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-j-muted" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Busca global offline (FTS5) — ignora acentos, ranqueia por relevância..."
+              className="w-full bg-j-card border border-j-border rounded-lg pl-10 pr-3 py-2.5 text-sm text-j-text outline-none focus:border-j-amber/30 transition-colors"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              {TYPE_FILTERS.map((tf) => (
+                <button
+                  key={tf.value}
+                  onClick={() => setTypeFilter(tf.value)}
+                  className={`text-xs px-3 py-1 rounded-md font-mono border transition-all ${
+                    typeFilter === tf.value
+                      ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
+                      : "text-j-muted border-j-border hover:text-j-text"
+                  }`}
+                >
+                  {tf.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="bg-j-card border border-j-border rounded-lg px-2.5 py-1 text-xs text-j-text outline-none"
+              >
+                <option value="all">Todas Categorias</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.name} className="bg-j-card">
+                    {c.name} ({c.count})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={tagFilter}
+                onChange={(e) => setTagFilter(e.target.value)}
+                className="bg-j-card border border-j-border rounded-lg px-2.5 py-1 text-xs text-j-text outline-none"
+              >
+                <option value="all">Todas Tags</option>
+                {tagsList.map((t) => (
+                  <option key={t.id} value={t.name} className="bg-j-card">
+                    #{t.name} ({t.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Formulário Criar/Editar */}
+      {/* Formulario Criar/Editar */}
       {showForm && (
         <div className="bg-j-card border border-j-border rounded-xl p-5 mb-5 animate-fade-in">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-semibold text-white">
               {editId ? "Editar Conhecimento" : "Adicionar Conhecimento"}
             </h3>
-            <button onClick={() => setShowForm(false)} className="text-j-muted hover:text-j-text">
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setPreviewDraft(!previewDraft)}
+                className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border transition-all ${
+                  previewDraft
+                    ? "bg-j-amber/15 text-j-amber border-j-amber/30"
+                    : "text-j-muted border-j-border hover:text-j-text"
+                }`}
+              >
+                <Eye className="w-3 h-3" /> {previewDraft ? "Editar" : "Preview"}
+              </button>
+              <button onClick={() => setShowForm(false)} className="text-j-muted hover:text-j-text">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
           <input
             value={draft.title}
@@ -481,13 +800,19 @@ export default function KnowledgeView() {
             placeholder="Título"
             className="w-full bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text mb-2 outline-none focus:border-j-amber/30 transition-colors"
           />
-          <textarea
-            value={draft.content}
-            onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-            placeholder="Conteúdo (suporta Markdown)"
-            rows={6}
-            className="w-full bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text mb-2 outline-none focus:border-j-amber/30 transition-colors font-mono"
-          />
+          {previewDraft ? (
+            <div className="w-full min-h-[150px] bg-j-surface border border-j-border rounded-lg p-4 mb-2">
+              <MarkdownViewer content={draft.content || "*Sem conteúdo.*"} />
+            </div>
+          ) : (
+            <textarea
+              value={draft.content}
+              onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+              placeholder="Conteúdo em Markdown (use [[Título]] para criar Wiki Links automáticos)"
+              rows={6}
+              className="w-full bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text mb-2 outline-none focus:border-j-amber/30 transition-colors font-mono"
+            />
+          )}
           <div className="grid grid-cols-3 gap-2 mb-3">
             <input
               value={draft.tags}
@@ -526,45 +851,59 @@ export default function KnowledgeView() {
       {/* Grid de Cards */}
       {loading ? (
         <p className="text-j-muted text-sm">Carregando cofre...</p>
-      ) : filtered.length === 0 ? (
+      ) : store.knowledge.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">
           <p className="text-j-muted text-sm">
-            {search ? "Nenhum item encontrado para esta busca." : "O cofre está vazio. Crie seu primeiro registro!"}
+            {search || typeFilter !== "all" || categoryFilter !== "all" || tagFilter !== "all"
+              ? "Nenhum item encontrado para os filtros atuais."
+              : "O cofre está vazio. Crie seu primeiro registro!"}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4">
-          {filtered.map((k) => (
+          {store.knowledge.map((k) => (
             <div
               key={k.id}
               onClick={() => openViewer(k)}
-              className="group bg-j-card border border-j-border rounded-xl p-5 hover:border-j-amber/30 transition-all cursor-pointer"
+              className="group hud-panel rounded-lg p-5 cursor-pointer animate-hud-enter"
             >
               <div className="flex justify-between items-start mb-2">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 mb-1">
                     {typeBadge(k.item_type || "note")}
                   </div>
-                  <h3 className="text-sm font-semibold text-white truncate group-hover:text-j-amber transition-colors">
+                  <h3 className="text-sm font-semibold text-white truncate group-hover:text-j-purpleBright transition-colors">
                     {k.title}
                   </h3>
                 </div>
                 <div className="flex gap-1 ml-2 opacity-0 group-hover:opacity-100 transition-opacity">
                   <button
-                    onClick={(e) => { e.stopPropagation(); openEdit(k); }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEdit(k);
+                    }}
                     className="p-1 rounded hover:bg-j-hover"
                   >
                     <Edit2 className="w-3 h-3 text-j-muted hover:text-j-text" />
                   </button>
                   <button
-                    onClick={(e) => { e.stopPropagation(); del(k.id); }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      del(k.id);
+                    }}
                     className="p-1 rounded hover:bg-j-hover"
                   >
                     <Trash2 className="w-3 h-3 text-j-muted hover:text-red-400" />
                   </button>
                 </div>
               </div>
-              <p className="text-xs text-j-muted line-clamp-3 mb-2">{k.content}</p>
+
+              {k.snippet ? (
+                <HighlightedSnippet snippet={k.snippet} />
+              ) : (
+                <p className="text-xs text-j-muted line-clamp-3 mb-2">{k.content}</p>
+              )}
+
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   {k.tags && (
@@ -579,7 +918,10 @@ export default function KnowledgeView() {
                   )}
                 </div>
                 <span className="text-[10px] text-j-dim">
-                  {formatDistanceToNow(new Date(k.created_at), { addSuffix: true, locale: ptBR })}
+                  {formatDistanceToNow(new Date(k.updated_at || k.created_at), {
+                    addSuffix: true,
+                    locale: ptBR,
+                  })}
                 </span>
               </div>
             </div>

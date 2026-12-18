@@ -18,6 +18,8 @@ import {
   Library,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { ptBR } from "date-fns/locale";
+import JarbasCore from "../components/JarbasCore";
 
 export default function Dashboard() {
   const nav = useNavigate();
@@ -81,73 +83,87 @@ export default function Dashboard() {
 
   return (
     <div className="h-full overflow-y-auto p-6 max-w-6xl mx-auto">
-      {/* Cabeçalho  */}
-      <div className="mb-8">
-        <div className="flex items-center gap-2 mb-2">
-          <div className="w-1.5 h-1.5 bg-j-emerald rounded-full animate-pulse" />
-          <span className="text-[10px] font-mono text-j-emerald/70 tracking-widest uppercase">
-            System Status: Operação Defensiva Ativada
-          </span>
+      {/* Cabeçalho HUD */}
+      <div className="hud-panel hud-scan-line rounded-lg p-5 mb-6 flex items-center justify-between gap-4 animate-hud-enter">
+        <div className="flex items-center gap-5">
+          <JarbasCore size="lg" active />
+          <div>
+            <div className="flex items-center gap-2 mb-1.5">
+              <span className="w-1.5 h-1.5 bg-j-purple rounded-full animate-core-pulse" />
+              <span className="text-[10px] font-mono text-j-purpleBright tracking-[0.2em] uppercase">
+                STATUS // OPERACAO SOBERANA ATIVADA
+              </span>
+            </div>
+            <h1 className="text-2xl font-bold text-white tracking-tight">
+              Centro de Comando
+            </h1>
+            <p className="text-j-muted text-xs font-mono mt-1">
+              J.A.R.B.A.S. · Just A Rather Brilliant Autonomous System
+            </p>
+          </div>
         </div>
-        <h1 className="text-2xl font-bold text-white">Centro de Comando</h1>
-        <p className="text-j-muted text-sm mt-1">
-          J.A.R.B.A.S. · Inteligência Operacional Pessoal
-        </p>
+        <div className="hidden md:flex flex-col items-end font-mono text-[10px] text-j-muted space-y-1">
+          <span className="text-j-purpleBright">VAULT_ENGINE // FTS5</span>
+          <span>RUNTIME // OLLAMA_LOCAL</span>
+          <span>MODE // OFFLINE_READY</span>
+        </div>
       </div>
 
-      {/* Cartões de Estatísticas  */}
-      <div className="grid grid-cols-5 gap-4 mb-6">
+      {/* Cartões de Estatísticas */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
         {[
           {
+            code: "01",
             label: "Conversas",
             count: totals.conversations,
             icon: MessageSquare,
-            bg: "bg-j-cyan/10",
-            text: "text-j-cyan",
+            to: "/chat",
           },
           {
+            code: "02",
             label: "Notas",
             count: totals.notes,
             icon: FileText,
-            bg: "bg-j-violet/10",
-            text: "text-j-violet",
+            to: "/notes",
           },
           {
+            code: "03",
             label: "Memórias",
             count: totals.memories,
             icon: Brain,
-            bg: "bg-j-emerald/10",
-            text: "text-j-emerald",
+            to: "/memory",
           },
           {
+            code: "04",
             label: "Projetos",
             count: totals.projects,
             icon: FolderGit2,
-            bg: "bg-blue-500/10",
-            text: "text-blue-400",
+            to: "/projects",
           },
           {
+            code: "05",
             label: "Cofre",
             count: totals.knowledge,
             icon: Library,
-            bg: "bg-j-amber/10",
-            text: "text-j-amber",
+            to: "/knowledge",
           },
-        ].map(({ label, count, icon: Icon, bg, text }) => (
-          <div
+        ].map(({ code, label, count, icon: Icon, to }, idx) => (
+          <button
             key={label}
-            className="bg-j-card border border-j-border rounded-xl p-4"
+            onClick={() => nav(to)}
+            className={`hud-panel rounded-lg p-4 text-left animate-hud-enter stagger-${idx + 1} hover:-translate-y-0.5`}
           >
-            <div
-              className={`w-8 h-8 ${bg} rounded-lg flex items-center justify-center mb-3`}
-            >
-              <Icon className={`w-4 h-4 ${text}`} />
+            <div className="flex items-center justify-between mb-3">
+              <div className="w-8 h-8 bg-j-hover border border-j-purple/30 rounded-md flex items-center justify-center">
+                <Icon className="w-4 h-4 text-j-purpleBright" />
+              </div>
+              <span className="text-[10px] font-mono text-j-dim">{code}</span>
             </div>
-            <div className="text-2xl font-bold text-white mb-0.5">
+            <div className="text-2xl font-mono font-bold text-white mb-0.5">
               {loading ? "—" : count}
             </div>
             <div className="text-[11px] text-j-muted">{label}</div>
-          </div>
+          </button>
         ))}
       </div>
 
@@ -234,6 +250,7 @@ export default function Dashboard() {
                   title={c.title}
                   sub={formatDistanceToNow(new Date(c.updated_at), {
                     addSuffix: true,
+                    locale: ptBR,
                   })}
                   onClick={() => nav("/chat")}
                 />
@@ -291,15 +308,15 @@ function Panel({
   children: ReactNode;
 }) {
   return (
-    <div className="bg-j-card border border-j-border rounded-xl p-4 flex flex-col">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+    <div className="hud-panel rounded-lg p-4 flex flex-col animate-hud-enter">
+      <div className="flex items-center justify-between mb-4 pb-2.5 border-b border-j-border">
+        <h2 className="text-xs font-mono uppercase tracking-[0.14em] font-semibold text-white flex items-center gap-2">
           {icon}
           {title}
         </h2>
         <button
           onClick={onAction}
-          className="text-xs text-j-muted hover:text-j-text flex items-center gap-1 transition-colors"
+          className="text-[11px] font-mono text-j-muted hover:text-j-purpleBright flex items-center gap-1 transition-colors"
         >
           {action}
           <ArrowRight className="w-3 h-3" />

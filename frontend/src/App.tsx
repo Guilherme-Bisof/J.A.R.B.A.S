@@ -1,5 +1,5 @@
-import { Routes, Route, NavLink } from "react-router-dom";
-import { useState } from "react";
+import { Routes, Route, NavLink, useLocation } from "react-router-dom";
+import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
   MessageSquare,
@@ -7,7 +7,6 @@ import {
   Brain,
   ChevronLeft,
   ChevronRight,
-  Cpu,
   FolderGit2,
   Library,
 } from "lucide-react";
@@ -17,78 +16,102 @@ import Notes from "./views/Notes";
 import MemoryView from "./views/Memory";
 import Projects from "./views/Projects";
 import Knowledge from "./views/Knowledge";
+import JarbasCore from "./components/JarbasCore";
 
 const NAV = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
-  { to: "/chat", label: "Chat", icon: MessageSquare, end: false },
-  { to: "/notes", label: "Notes", icon: FileText, end: false },
-  { to: "/memory", label: "Memory", icon: Brain, end: false },
-  { to: "/projects", label: "Projects", icon: FolderGit2, end: false },
-  { to: "/knowledge", label: "Knowledge", icon: Library, end: false },
+  { to: "/", code: "01", label: "Dashboard", sys: "COMMAND_CENTER", icon: LayoutDashboard, end: true },
+  { to: "/chat", code: "02", label: "Chat", sys: "NEURAL_LINK", icon: MessageSquare, end: false },
+  { to: "/knowledge", code: "03", label: "Knowledge", sys: "UNIFIED_VAULT", icon: Library, end: false },
+  { to: "/notes", code: "04", label: "Notes", sys: "MARKDOWN_NOTES", icon: FileText, end: false },
+  { to: "/memory", code: "05", label: "Memory", sys: "MEMORY_CORE", icon: Brain, end: false },
+  { to: "/projects", code: "06", label: "Projects", sys: "PROJECT_HUB", icon: FolderGit2, end: false },
 ];
 
 export default function App() {
   const [collapsed, setCollapsed] = useState(false);
+  const [clock, setClock] = useState(() =>
+    new Date().toLocaleTimeString("pt-BR", { hour12: false }),
+  );
+  const location = useLocation();
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setClock(new Date().toLocaleTimeString("pt-BR", { hour12: false }));
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const activeNav =
+    NAV.find((n) => (n.end ? location.pathname === n.to : location.pathname.startsWith(n.to))) ||
+    NAV[0];
 
   return (
     <div className="flex h-screen bg-j-bg text-j-text overflow-hidden">
-      {/* Sidebar */}
+      {/* Sidebar HUD solida */}
       <aside
         className={`flex flex-col bg-j-surface border-r border-j-border flex-shrink-0
-                    transition-[width] duration-200 ${collapsed ? "w-14" : "w-52"}`}
+                    transition-[width] duration-200 ${collapsed ? "w-16" : "w-56"}`}
       >
-        {/* Logo */}
+        {/* Logo + Core Animado */}
         <div
-          className={`flex items-center gap-3 py-5 border-b border-j-border
-                          ${collapsed ? "justify-center px-2" : "px-4"}`}
+          className={`flex items-center gap-3 py-4 border-b border-j-border hud-scan-line
+                      ${collapsed ? "justify-center px-2" : "px-4"}`}
         >
-          <div className="relative flex-shrink-0">
-            <div
-              className="w-8 h-8 rounded-lg bg-gradient-to-br from-j-cyan to-blue-600
-                            flex items-center justify-center shadow-lg shadow-j-cyan/20"
-            >
-              <Cpu className="w-4 h-4 text-white" />
-            </div>
-            <div
-              className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-j-emerald
-                            rounded-full animate-pulse"
-            />
-          </div>
+          <JarbasCore size="sm" active />
           {!collapsed && (
-            <div>
-              <p className="text-[11px] font-bold text-white tracking-[0.18em]">
+            <div className="min-w-0">
+              <p className="text-xs font-mono font-semibold text-white tracking-[0.22em]">
                 J.A.R.B.A.S.
               </p>
-              <p className="text-[9px] text-j-cyan/50 tracking-widest mt-0.5">
-                ONLINE
-              </p>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-j-purple animate-core-pulse" />
+                <p className="text-[9px] font-mono text-j-purpleBright/80 tracking-[0.18em]">
+                  CORE // ONLINE
+                </p>
+              </div>
             </div>
           )}
         </div>
 
         {/* Nav */}
-        <nav className="flex-1 p-2 pt-3 space-y-0.5">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
+        <nav className="flex-1 p-2 pt-3 space-y-1">
+          {NAV.map(({ to, code, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
               end={end}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium
-                 transition-all ${collapsed ? "justify-center" : ""}
+                `group relative flex items-center gap-3 px-3 py-2.5 rounded-md text-xs font-medium
+                 transition-all duration-150 ${collapsed ? "justify-center" : ""}
                  ${
                    isActive
-                     ? "bg-j-cyan/10 text-j-cyan border border-j-cyan/20"
-                     : "text-j-muted hover:text-j-text hover:bg-j-hover border border-transparent"
+                     ? "bg-j-hover text-white border border-j-purple/50"
+                     : "text-j-muted hover:text-j-text hover:bg-j-card border border-transparent"
                  }`
               }
             >
               {({ isActive }) => (
                 <>
+                  {isActive && (
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] bg-j-purple rounded-r" />
+                  )}
                   <Icon
-                    className={`w-4 h-4 flex-shrink-0 ${isActive ? "text-j-cyan" : ""}`}
+                    className={`w-4 h-4 flex-shrink-0 transition-colors ${
+                      isActive ? "text-j-purpleBright" : "text-j-muted group-hover:text-j-purpleBright"
+                    }`}
                   />
-                  {!collapsed && label}
+                  {!collapsed && (
+                    <>
+                      <span className="flex-1 tracking-wide">{label}</span>
+                      <span
+                        className={`text-[10px] font-mono ${
+                          isActive ? "text-j-purpleBright" : "text-j-dim group-hover:text-j-muted"
+                        }`}
+                      >
+                        {code}
+                      </span>
+                    </>
+                  )}
                 </>
               )}
             </NavLink>
@@ -99,33 +122,52 @@ export default function App() {
         <div className="p-2 border-t border-j-border">
           <button
             onClick={() => setCollapsed(!collapsed)}
-            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg
-                        text-j-muted hover:text-j-text hover:bg-j-hover
-                        transition-all text-xs ${collapsed ? "justify-center" : ""}`}
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-md
+                        text-j-muted hover:text-j-purpleBright hover:bg-j-card
+                        border border-transparent hover:border-j-border
+                        transition-all text-[11px] font-mono ${collapsed ? "justify-center" : ""}`}
           >
             {collapsed ? (
               <ChevronRight className="w-4 h-4" />
             ) : (
               <>
                 <ChevronLeft className="w-4 h-4" />
-                Collapse
+                <span>RECOLHER</span>
               </>
             )}
           </button>
         </div>
       </aside>
 
-      {/* ── Main ── */}
-      <main className="flex-1 overflow-hidden">
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/chat" element={<Chat />} />
-          <Route path="/notes" element={<Notes />} />
-          <Route path="/memory" element={<MemoryView />} />
-          <Route path="/projects" element={<Projects />} />
-          <Route path="/knowledge" element={<Knowledge />} />
-        </Routes>
-      </main>
+      {/* Main area com Telemetry Topbar */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <header className="h-9 flex-shrink-0 bg-j-surface border-b border-j-border px-5 flex items-center justify-between text-[10px] font-mono tracking-[0.16em] text-j-muted select-none">
+          <div className="flex items-center gap-2">
+            <span className="text-j-purpleBright">SYS //</span>
+            <span className="text-j-text">{activeNav.sys}</span>
+          </div>
+          <div className="flex items-center gap-4">
+            <span className="hidden sm:inline text-j-muted">
+              LOCAL-FIRST · OLLAMA
+            </span>
+            <span className="flex items-center gap-1.5 text-j-purpleBright">
+              <span className="w-1.5 h-1.5 rounded-full bg-j-purple animate-core-pulse" />
+              {clock}
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-hidden hud-grid">
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/chat" element={<Chat />} />
+            <Route path="/notes" element={<Notes />} />
+            <Route path="/memory" element={<MemoryView />} />
+            <Route path="/projects" element={<Projects />} />
+            <Route path="/knowledge" element={<Knowledge />} />
+          </Routes>
+        </main>
+      </div>
     </div>
   );
 }

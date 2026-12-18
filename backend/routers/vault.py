@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 
 from database import get_session
 from models import KnowledgeItem, Tag, KnowledgeTagLink, KnowledgeLink, Category
+from core.fts import upsert_fts_item, delete_fts_item, search_fts
+from core.wikilinks import sync_wikilinks
 
 router = APIRouter()
 
@@ -42,6 +44,7 @@ class VaultItemRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     tags: str
+    snippet: Optional[str] = None
 
 def _sync_tags(session: Session, knowledge_id: str, tags_str: str):
     # 1. Deletar links antigos
@@ -92,33 +95,51 @@ def _sync_category(session: Session, category_name: str) -> str:
         session.refresh(cat)
     return cat.id
 
-def _serialize(session: Session, item: KnowledgeItem) -> VaultItemRead:
+def _serialize(session: Session, item: KnowledgeItem, snippet: Optional[str] = None) -> VaultItemRead:
     tags_str = _get_tags_str(session, item.id)
     cat_str = _get_category_str(session, item.category_id)
-    return VaultItemRead(**item.model_dump(), tags=tags_str, category=cat_str)
+    return VaultItemRead(**item.model_dump(), tags=tags_str, category=cat_str, snippet=snippet)
+
+@router.get("/search", response_model=List[VaultItemRead])
+def search_vault_items(
+    q: str = "",
+    item_type: Optional[str] = None,
+    category: Optional[str] = None,
+    tag: Optional[str] = None,
+    project_id: Optional[str] = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    session: Session = Depends(get_session),
+):
+    """Busca global offline via SQLite FTS5 (BM25 + snippet) combinada com filtros."""
+    matches = search_fts(
+        session=session,
+        query=q,
+        item_type=item_type,
+        category=category,
+        tag=tag,
+        project_id=project_id,
+        limit=limit,
+    )
+    return [_serialize(session, item, snippet=snip) for item, snip in matches]
 
 @router.get("/", response_model=List[VaultItemRead])
 def get_vault_items(
     item_type: Optional[str] = None,
     category: Optional[str] = None,
+    tag: Optional[str] = None,
+    project_id: Optional[str] = None,
     session: Session = Depends(get_session)
 ):
-    query = select(KnowledgeItem)
-    if item_type:
-        query = query.where(KnowledgeItem.item_type == item_type)
-    if category:
-        # Precisamos achar o id da categoria primeiro
-        cat = session.exec(select(Category).where(Category.name == category.strip().lower())).first()
-        if cat:
-            query = query.where(KnowledgeItem.category_id == cat.id)
-        else:
-            # Se a categoria não existe, não tem itens
-            return []
-    
-    query = query.order_by(KnowledgeItem.updated_at.desc())
-    items = session.exec(query).all()
-    
-    return [_serialize(session, item) for item in items]
+    matches = search_fts(
+        session=session,
+        query="",
+        item_type=item_type,
+        category=category,
+        tag=tag,
+        project_id=project_id,
+        limit=500,
+    )
+    return [_serialize(session, item) for item, _ in matches]
 
 @router.get("/{item_id}", response_model=VaultItemRead)
 def get_vault_item(item_id: str, session: Session = Depends(get_session)):
@@ -141,6 +162,8 @@ def create_vault_item(item_data: VaultItemCreate, session: Session = Depends(get
     session.refresh(item)
     
     _sync_tags(session, item.id, item_data.tags)
+    sync_wikilinks(session, item)
+    upsert_fts_item(session, item)
     return _serialize(session, item)
 
 @router.patch("/{item_id}", response_model=VaultItemRead)
@@ -165,7 +188,9 @@ def update_vault_item(item_id: str, item_data: VaultItemUpdate, session: Session
     
     if item_data.tags is not None:
         _sync_tags(session, item.id, item_data.tags)
-        
+
+    sync_wikilinks(session, item)
+    upsert_fts_item(session, item)
     return _serialize(session, item)
 
 @router.delete("/{item_id}")
@@ -194,4 +219,5 @@ def delete_vault_item(item_id: str, session: Session = Depends(get_session)):
 
     session.delete(item)
     session.commit()
+    delete_fts_item(session, item_id)
     return {"message": "Item removido do cofre com sucesso."}

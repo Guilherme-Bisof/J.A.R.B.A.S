@@ -4,6 +4,7 @@ import { useStore } from "../store/useStore";
 import type { Project } from "../types";
 import { FolderGit2, Plus, Edit2, Trash2, X, Save } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { ptBR } from "date-fns/locale";
 
 type DraftProject = Pick<Project, "name" | "description" | "status">;
 const EMPTY_DRAFT: DraftProject = {
@@ -94,7 +95,7 @@ export default function Projects() {
 
       {/*  Formulário de Criação/Edição  */}
       {showForm && (
-        <div className="bg-j-card border border-j-border rounded-xl p-5 mb-5 animate-fade-in">
+        <div className="hud-panel rounded-lg p-5 mb-5 animate-hud-enter">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-semibold text-white">
               {editId ? "Editar Projeto" : "Iniciar Novo Projeto"}
@@ -192,7 +193,7 @@ export default function Projects() {
           {store.projects.map((p) => (
             <div
               key={p.id}
-              className="group bg-j-card border border-j-border rounded-xl p-5 hover:border-j-cyan/30 transition-all"
+              className="group hud-panel rounded-lg p-5 animate-hud-enter"
             >
               <div className="flex items-start justify-between mb-3">
                 <div>
@@ -238,6 +239,7 @@ export default function Projects() {
                 Atualizado{" "}
                 {formatDistanceToNow(new Date(p.updated_at || p.created_at), {
                   addSuffix: true,
+                  locale: ptBR,
                 })}
               </div>
             </div>

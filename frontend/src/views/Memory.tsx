@@ -4,6 +4,7 @@ import { useStore } from "../store/useStore";
 import type { Memory } from "../types";
 import { Plus, Trash2, Brain, Edit2, Save, X, Tag } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { ptBR } from "date-fns/locale";
 
 const CATS = [
   "all",
@@ -144,7 +145,7 @@ export default function MemoryView() {
 
       {/*  Formulário de Criação / Edição  */}
       {showForm && (
-        <div className="bg-j-card border border-j-border rounded-xl p-5 mb-5 animate-fade-in">
+        <div className="hud-panel rounded-lg p-5 mb-5 animate-hud-enter">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-semibold text-white">
               {editId ? "Editar Memória" : "Consolidar Nova Memória"}
@@ -276,8 +277,7 @@ export default function MemoryView() {
           {filtered.map((m) => (
             <div
               key={m.id}
-              className="group bg-j-card border border-j-border rounded-xl p-4
-                         hover:border-j-dim transition-all flex flex-col"
+              className="group hud-panel rounded-lg p-4 flex flex-col animate-hud-enter"
             >
               <div className="flex items-start justify-between mb-2">
                 <div className="min-w-0 flex-1 mr-2">
@@ -323,6 +323,7 @@ export default function MemoryView() {
                 <span className="text-[10px] text-j-dim">
                   {formatDistanceToNow(new Date(m.updated_at), {
                     addSuffix: true,
+                    locale: ptBR,
                   })}
                 </span>
               </div>

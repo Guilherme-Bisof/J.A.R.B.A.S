@@ -5,7 +5,9 @@ import type {
   Note,
   Memory,
   Project,
-  Knowledge
+  Knowledge,
+  CategoryItem,
+  TagItem,
 } from "../types";
 
 const http = axios.create({
@@ -15,10 +17,30 @@ const http = axios.create({
 
 export const vaultAPI = {
   getAll: (params?: any) => http.get<any[]>("/vault/", { params }),
+  search: (params: {
+    q?: string;
+    item_type?: string;
+    category?: string;
+    tag?: string;
+    project_id?: string;
+    limit?: number;
+  }) => http.get<Knowledge[]>("/vault/search", { params }),
   getOne: (id: string) => http.get<any>(`/vault/${id}`),
   create: (data: any) => http.post<any>("/vault/", data),
   update: (id: string, data: any) => http.patch<any>(`/vault/${id}`, data),
   delete: (id: string) => http.delete(`/vault/${id}`),
+};
+
+export const categoriesAPI = {
+  getAll: () => http.get<CategoryItem[]>("/categories/"),
+  update: (id: string, data: { name?: string; color?: string }) =>
+    http.put<CategoryItem>(`/categories/${id}`, data),
+};
+
+export const tagsAPI = {
+  getAll: () => http.get<TagItem[]>("/tags/"),
+  update: (id: string, data: { name?: string; color?: string }) =>
+    http.put<TagItem>(`/tags/${id}`, data),
 };
 
 export const linksAPI = {

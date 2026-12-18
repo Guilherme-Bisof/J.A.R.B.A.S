@@ -56,6 +56,23 @@ export interface Knowledge {
   project_id: string | null;
   created_at: string;
   updated_at: string;
+  snippet?: string | null;
+}
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  color: string;
+  count: number;
+  created_at: string;
+}
+
+export interface TagItem {
+  id: string;
+  name: string;
+  color: string;
+  count: number;
+  created_at: string;
 }
 
 export interface KnowledgeLink {

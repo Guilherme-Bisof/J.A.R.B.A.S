@@ -16,10 +16,12 @@ engine = create_engine(DATABASE_URL, connect_args=connect_args, echo=False)
 def create_db_and_tables() -> None:
     """
     Função chamada quando o servidor inicia.
-    Ela verifica as classes no arquivo models.py e cria as tabelas no SQLite
-    se elas ainda não existirem.
+    Ela verifica as classes no arquivo models.py, cria as tabelas no SQLite
+    e inicializa o índice FTS5 se ainda não existirem.
     """
     SQLModel.metadata.create_all(engine)
+    from core.fts import init_fts
+    init_fts(engine)
 
 def get_session():
     """

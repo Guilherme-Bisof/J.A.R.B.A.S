@@ -8,49 +8,173 @@
 
 body {
   font-family: "Inter", system-ui, sans-serif;
-  background: #07070f;
-  color: #dde2f0;
+  background: #06050a;
+  color: #eae6f8;
+  -webkit-font-smoothing: antialiased;
 }
 
 ::-webkit-scrollbar {
-  width: 3px;
-  height: 3px;
+  width: 4px;
+  height: 4px;
 }
 ::-webkit-scrollbar-track {
-  background: #0b0b17;
+  background: #0a0812;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1a1a2e;
+  background: #2b2147;
   border-radius: 2px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #2a2a45;
+  background: #a855f7;
 }
 
 *:focus-visible {
-  outline: 1px solid #22d3ee33;
+  outline: 1px solid #a855f7;
   outline-offset: 2px;
 }
 
-/* Typing animation dots */
-@keyframes blink {
-  0%,
-  80%,
-  100% {
-    opacity: 0.2;
-    transform: scale(0.85);
+/* Fundo tatico fosco com dot-grid sutil (sem blur / sem glassmorphism) */
+.hud-grid {
+  background-color: #06050a;
+  background-image: radial-gradient(rgba(168, 85, 247, 0.11) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Painel HUD minimalista com cantos tecnicos solidos */
+.hud-panel {
+  position: relative;
+  background-color: #0f0c1a;
+  border: 1px solid #221b38;
+  transition: border-color 180ms ease, transform 180ms ease;
+}
+
+.hud-panel::before,
+.hud-panel::after {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+  transition: border-color 180ms ease, width 180ms ease, height 180ms ease;
+}
+
+.hud-panel::before {
+  top: -1px;
+  left: -1px;
+  border-top: 1.5px solid #583b96;
+  border-left: 1.5px solid #583b96;
+}
+
+.hud-panel::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 1.5px solid #583b96;
+  border-right: 1.5px solid #583b96;
+}
+
+.hud-panel:hover {
+  border-color: #3e2d6b;
+}
+
+.hud-panel:hover::before,
+.hud-panel:hover::after {
+  border-color: #a855f7;
+  width: 11px;
+  height: 11px;
+}
+
+/* Animacoes HUD precisas */
+@keyframes hud-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
   }
-  40% {
+  to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0);
   }
 }
-.blink-1 {
-  animation: blink 1.2s ease-in-out infinite;
+
+.animate-hud-enter,
+.animate-fade-in {
+  animation: hud-enter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
-.blink-2 {
-  animation: blink 1.2s ease-in-out 0.15s infinite;
+
+.stagger-1 { animation-delay: 40ms; }
+.stagger-2 { animation-delay: 80ms; }
+.stagger-3 { animation-delay: 120ms; }
+.stagger-4 { animation-delay: 160ms; }
+.stagger-5 { animation-delay: 200ms; }
+
+@keyframes hud-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
-.blink-3 {
-  animation: blink 1.2s ease-in-out 0.3s infinite;
+
+@keyframes hud-spin-rev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+.animate-hud-spin {
+  animation: hud-spin 22s linear infinite;
+}
+
+.animate-hud-spin-rev {
+  animation: hud-spin-rev 14s linear infinite;
+}
+
+@keyframes core-pulse {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.animate-core-pulse {
+  animation: core-pulse 2.4s ease-in-out infinite;
+}
+
+/* Waveform de processamento do J.A.R.B.A.S. */
+@keyframes eq-bar {
+  0%, 100% {
+    transform: scaleY(0.35);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.eq-1 { animation: eq-bar 0.9s ease-in-out infinite 0ms; }
+.eq-2 { animation: eq-bar 0.9s ease-in-out infinite 140ms; }
+.eq-3 { animation: eq-bar 0.9s ease-in-out infinite 280ms; }
+.eq-4 { animation: eq-bar 0.9s ease-in-out infinite 420ms; }
+
+/* Linha de varredura sutil para itens ativos */
+@keyframes hud-scan {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+.hud-scan-line {
+  position: relative;
+  overflow: hidden;
+}
+
+.hud-scan-line::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #a855f7, transparent);
+  animation: hud-scan 3.6s ease-in-out infinite;
+  pointer-events: none;
 }

@@ -16,6 +16,9 @@ import {
   VolumeX,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { ptBR } from "date-fns/locale";
+import MarkdownViewer from "../components/MarkdownViewer";
+import JarbasCore from "../components/JarbasCore";
 
 export default function Chat() {
   const store = useStore();
@@ -191,28 +194,25 @@ export default function Chat() {
       {/*  Chat area  */}
       <div className="flex-1 flex flex-col min-w-0">
         {!store.activeConvId ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center p-8">
-            <div
-              className="w-20 h-20 rounded-2xl bg-gradient-to-br from-j-cyan to-blue-600
-                            flex items-center justify-center shadow-xl shadow-j-cyan/20"
-            >
-              <Bot className="w-10 h-10 text-white" />
-            </div>
+          <div className="flex-1 flex flex-col items-center justify-center gap-5 text-center p-8 animate-hud-enter">
+            <JarbasCore size="lg" active />
             <div>
+              <p className="text-[10px] font-mono text-j-purpleBright tracking-[0.22em] uppercase mb-1.5">
+                NEURAL_LINK // STANDBY
+              </p>
               <h2 className="text-xl font-bold text-white mb-1">
-                J.A.R.B.A.S. Ready
+                J.A.R.B.A.S. Pronto
               </h2>
               <p className="text-j-muted text-sm max-w-xs">
-                Create a conversation to begin. I'm ready for any task —
-                analysis, planning, code, strategy.
+                Inicie uma conversa para consultar o Cofre local, planejar projetos ou analisar documentos.
               </p>
             </div>
             <button
               onClick={newConversation}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-j-cyan/10
-                         hover:bg-j-cyan/20 text-j-cyan font-medium transition-all border border-j-cyan/20"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-j-purple/15
+                         hover:bg-j-purple/25 text-j-purpleBright font-mono text-xs tracking-wider uppercase transition-all border border-j-purple/40"
             >
-              <Plus className="w-4 h-4" /> Start Conversation
+              <Plus className="w-4 h-4" /> Nova Conversa
             </button>
           </div>
         ) : (
@@ -232,14 +232,18 @@ export default function Chat() {
               )}
 
               {store.isTyping && (
-                <div className="flex gap-3 items-start">
+                <div className="flex gap-3 items-start animate-hud-enter">
                   <Avatar assistant />
-                  <div className="bg-j-card border border-j-border rounded-2xl rounded-tl-sm px-4 py-3">
-                    <div className="flex gap-1 items-center h-4">
-                      <div className="w-1.5 h-1.5 bg-j-cyan/60 rounded-full blink-1" />
-                      <div className="w-1.5 h-1.5 bg-j-cyan/60 rounded-full blink-2" />
-                      <div className="w-1.5 h-1.5 bg-j-cyan/60 rounded-full blink-3" />
+                  <div className="hud-panel rounded-lg px-4 py-3 flex items-center gap-3">
+                    <div className="flex gap-1 items-end h-4">
+                      <div className="w-1 h-4 bg-j-purple rounded-sm eq-1" />
+                      <div className="w-1 h-4 bg-j-purpleBright rounded-sm eq-2" />
+                      <div className="w-1 h-4 bg-j-purple rounded-sm eq-3" />
+                      <div className="w-1 h-4 bg-j-purpleBright rounded-sm eq-4" />
                     </div>
+                    <span className="text-[10px] font-mono tracking-[0.16em] text-j-purpleBright">
+                      PROCESSANDO...
+                    </span>
                   </div>
                 </div>
               )}
@@ -333,16 +337,16 @@ export default function Chat() {
 function Avatar({ assistant = false }: { assistant?: boolean }) {
   return (
     <div
-      className={`w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 ${
+      className={`w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0 mt-0.5 ${
         assistant
-          ? "bg-gradient-to-br from-j-cyan to-blue-600"
-          : "bg-j-hover border border-j-border"
+          ? "bg-j-hover border border-j-purple/50 text-j-purpleBright"
+          : "bg-j-card border border-j-border text-j-muted"
       }`}
     >
       {assistant ? (
-        <Bot className="w-3.5 h-3.5 text-white" />
+        <Bot className="w-3.5 h-3.5" />
       ) : (
-        <User className="w-3.5 h-3.5 text-j-muted" />
+        <User className="w-3.5 h-3.5" />
       )}
     </div>
   );
@@ -359,16 +363,16 @@ function Bubble({ msg }: { msg: Message }) {
         className={`max-w-[80%] flex flex-col gap-1 ${isUser ? "items-end" : "items-start"}`}
       >
         <div
-          className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
+          className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
             isUser
-              ? "bg-j-cyan/10 border border-j-cyan/20 text-j-text rounded-tr-sm"
+              ? "bg-j-cyan/10 border border-j-cyan/20 text-j-text rounded-tr-sm whitespace-pre-wrap"
               : "bg-j-card border border-j-border text-j-text rounded-tl-sm"
           }`}
         >
-          {msg.content}
+          {isUser ? msg.content : <MarkdownViewer content={msg.content} />}
         </div>
         <span className="text-[10px] text-j-dim px-1">
-          {formatDistanceToNow(new Date(msg.created_at), { addSuffix: true })}
+          {formatDistanceToNow(new Date(msg.created_at), { addSuffix: true, locale: ptBR })}
         </span>
       </div>
     </div>

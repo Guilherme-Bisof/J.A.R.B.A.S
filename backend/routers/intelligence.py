@@ -7,6 +7,7 @@ from database import get_session
 from models import KnowledgeItem, KnowledgeLink, KnowledgeTagLink
 from routers.vault import _sync_category, _sync_tags, _serialize
 from core.ollama import process_knowledge_with_ollama, analyze_knowledge_with_ollama
+from core.fts import upsert_fts_item
 
 router = APIRouter()
 
@@ -45,7 +46,8 @@ async def process_item(item_id: str, session: Session = Depends(get_session)):
     
     # Criar pílulas de Fatos
     facts_created = 0
-    # Cria novas notas  baseadas nos fatos extraídos
+    created_fact_items = []
+    # Cria novas notas baseadas nos fatos extraídos
     for fact in ai_result.get("facts", []):
         fact_item = KnowledgeItem(
             title="Fato Extraído",
@@ -56,6 +58,7 @@ async def process_item(item_id: str, session: Session = Depends(get_session)):
         )
         session.add(fact_item)
         session.flush() # obtemos ID
+        created_fact_items.append(fact_item)
         
         # Link como child do item original
         link = KnowledgeLink(from_id=item.id, to_id=fact_item.id, link_type="child")
@@ -64,6 +67,11 @@ async def process_item(item_id: str, session: Session = Depends(get_session)):
 
     session.commit()
     session.refresh(item)
+
+    # Atualiza indice FTS5 do item e dos novos fatos
+    upsert_fts_item(session, item)
+    for fi in created_fact_items:
+        upsert_fts_item(session, fi)
     
     # Após processar e sincronizar as novas tags, roda o motor de relacionamento para conectar a teia
     _run_global_relationships(session)

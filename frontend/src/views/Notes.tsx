@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react";
-import { Plus, Save, Trash2, FileText, Tag, Search, Edit2 } from "lucide-react";
+import { Plus, Save, Trash2, FileText, Tag, Search, Edit2, Eye } from "lucide-react";
 import { notesAPI } from "../api/client";
 import { useStore } from "../store/useStore";
 import type { Note } from "../types";
 import { formatDistanceToNow } from "date-fns";
+import { ptBR } from "date-fns/locale";
+import MarkdownViewer from "../components/MarkdownViewer";
 
 export default function Notes() {
   const store = useStore();
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(false);
+  const [preview, setPreview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<
     Pick<Note, "title" | "content" | "tags" | "category">
@@ -39,6 +42,7 @@ export default function Notes() {
       category: note.category,
     });
     setEditing(false);
+    setPreview(false);
   };
 
   const createNote = async () => {
@@ -143,6 +147,7 @@ export default function Notes() {
                 <p className="text-[10px] text-j-dim mt-0.5">
                   {formatDistanceToNow(new Date(note.updated_at), {
                     addSuffix: true,
+                    locale: ptBR,
                   })}
                 </p>
                 <button
@@ -205,8 +210,20 @@ export default function Notes() {
                 {editing ? (
                   <>
                     <button
+                      onClick={() => setPreview(!preview)}
+                      className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border transition-all ${
+                        preview
+                          ? "bg-j-violet/15 text-j-violet border-j-violet/30"
+                          : "text-j-muted border-transparent hover:text-j-text hover:bg-j-hover"
+                      }`}
+                    >
+                      <Eye className="w-3 h-3" />
+                      {preview ? "Editar" : "Preview"}
+                    </button>
+                    <button
                       onClick={() => {
                         setEditing(false);
+                        setPreview(false);
                         setDraft({
                           title: activeNote.title,
                           content: activeNote.content,
@@ -276,28 +293,29 @@ export default function Notes() {
               <span className="ml-auto text-[10px] text-j-dim flex-shrink-0">
                 {formatDistanceToNow(new Date(activeNote.updated_at), {
                   addSuffix: true,
+                  locale: ptBR,
                 })}
               </span>
             </div>
 
             {/* Content area */}
             <div className="flex-1 overflow-y-auto p-6">
-              {editing ? (
+              {editing && !preview ? (
                 <textarea
                   value={draft.content}
                   onChange={(e) =>
                     setDraft({ ...draft, content: e.target.value })
                   }
                   placeholder={
-                    "# Heading\n\nWrite in Markdown...\n\n**bold**, _italic_, - list items"
+                    "# Heading\n\nWrite in Markdown...\n\n**bold**, _italic_, - list items, [[Wiki Link]]"
                   }
                   className="w-full h-full min-h-96 bg-transparent text-sm text-j-text
                              placeholder-j-dim outline-none resize-none leading-relaxed font-mono"
                 />
+              ) : editing && preview ? (
+                <MarkdownViewer content={draft.content || "*Nota vazia.*"} />
               ) : activeNote.content ? (
-                <pre className="whitespace-pre-wrap text-sm text-j-text leading-relaxed font-sans">
-                  {activeNote.content}
-                </pre>
+                <MarkdownViewer content={activeNote.content} />
               ) : (
                 <p className="text-j-dim italic text-sm">
                   Empty note — click Edit to add content.

@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from database import get_session
 from models import KnowledgeItem, Tag, KnowledgeTagLink, KnowledgeLink, Category
 from routers.vault import _sync_tags, _sync_category, _serialize
+from core.fts import upsert_fts_item, delete_fts_item
+from core.wikilinks import sync_wikilinks
 
 router = APIRouter()
 
@@ -101,10 +103,12 @@ def upload_document(
     session.commit()
     session.refresh(item)
     
-    # Sincronizar tags
+    # Sincronizar tags, wikilinks e indice FTS5
     if tags:
         _sync_tags(session, item.id, tags)
-    
+    sync_wikilinks(session, item)
+    upsert_fts_item(session, item)
+
     return _serialize(session, item)
 
 @router.get("/list")
@@ -146,4 +150,5 @@ def delete_document(item_id: str, session: Session = Depends(get_session)):
     
     session.delete(item)
     session.commit()
+    delete_fts_item(session, item_id)
     return {"message": "Documento removido do cofre com sucesso."}
