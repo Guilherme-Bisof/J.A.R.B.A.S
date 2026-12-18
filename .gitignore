@@ -11,9 +11,18 @@ dist/
 build/
 .eggs/
 venv/
+venv_voice/
 env/
 .venv/
 .env.local
+
+# ─── Modelos Locais de Voz e Binários Pesados ───
+backend/data/voices/
+backend/data/uploads/
+backend/bin/
+*.onnx
+*.onnx.json
+*.bin
 
 # ─── Secrets — 
 backend/.env

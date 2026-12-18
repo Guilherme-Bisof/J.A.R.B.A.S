@@ -17,7 +17,12 @@ class OllamaProvider:
         payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": clean_prompt}] + messages,
-            "stream": False
+            "stream": False,
+            "keep_alive": "30m",
+            "options": {
+                "num_ctx": 4096,
+                "temperature": 0.65,
+            },
         }
 
         try:
@@ -42,6 +47,11 @@ class OllamaProvider:
             "model": self.model,
             "messages": [{"role": "system", "content": clean_prompt}] + messages,
             "stream": True,
+            "keep_alive": "30m",
+            "options": {
+                "num_ctx": 4096,
+                "temperature": 0.65,
+            },
         }
 
         try:

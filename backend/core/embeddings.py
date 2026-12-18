@@ -24,7 +24,7 @@ def generate_embedding(text: str, model: str = OLLAMA_EMBED_MODEL) -> Optional[L
         timeout = httpx.Timeout(12.0, connect=1.0)
         resp = httpx.post(
             f"{base}/api/embed",
-            json={"model": model, "input": truncated},
+            json={"model": model, "input": truncated, "keep_alive": "30m"},
             timeout=timeout,
         )
         if resp.status_code == 200:

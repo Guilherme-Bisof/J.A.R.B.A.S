@@ -80,6 +80,7 @@ export default function Chat() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [input, setInput] = useState("");
   const [ttsOn, setTtsOn] = useState(false);
+  const [selectedVoice, setSelectedVoice] = useState<string>("jarbas");
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
@@ -101,7 +102,7 @@ export default function Chat() {
   const audioRafRef = useRef<number>(0);
 
   /** Sintese de voz neural brasileira via backend (/api/voice/tts) + Web Audio AnalyserNode */
-  const speakResponse = async (rawMarkdown: string) => {
+  const speakResponse = async (rawMarkdown: string, voiceOverride?: string) => {
     // Interrompe qualquer fala anterior
     if (audioElRef.current) {
       audioElRef.current.pause();
@@ -119,7 +120,10 @@ export default function Chat() {
       const res = await fetch("/api/voice/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: rawMarkdown }),
+        body: JSON.stringify({
+          text: rawMarkdown,
+          voice: voiceOverride || selectedVoice,
+        }),
       });
       if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
 
@@ -620,11 +624,24 @@ export default function Chat() {
                 </span>
               )}
               <div className="flex items-center gap-2">
+                <select
+                  value={selectedVoice}
+                  onChange={(e) => setSelectedVoice(e.target.value)}
+                  className="bg-j-card border border-j-border rounded px-2 py-1 text-[10px] font-mono text-j-text outline-none focus:border-j-purple/50"
+                  title="Escolher timbre de voz neural local (Kokoro-82M / Piper)"
+                >
+                  <option value="jarbas" className="bg-j-card">VOZ // J.A.R.B.A.S. (BARÍTONO)</option>
+                  <option value="george" className="bg-j-card">VOZ // GEORGE (BRITÂNICO RP)</option>
+                  <option value="lewis" className="bg-j-card">VOZ // LEWIS (BARÍTONO QUENTE)</option>
+                  <option value="alex" className="bg-j-card">VOZ // ALEX (PT-BR SUAVE)</option>
+                  <option value="cadu" className="bg-j-card">VOZ // CADU (PIPER)</option>
+                </select>
                 <button
                   onClick={() => {
                     setShowPresenceHeader(true);
                     speakResponse(
-                      "Sistemas operacionais online, senhor. Núcleo neural local, busca híbrida e síntese de voz estão prontos para o seu comando.",
+                      "Boa tarde, senhor. Todos os sistemas locais estão operacionais. Suponho que tenha mais uma ideia ambiciosa para hoje.",
+                      selectedVoice,
                     );
                   }}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10px] bg-j-card text-j-purpleBright border-j-purple/40 hover:bg-j-purple/20 transition-colors"

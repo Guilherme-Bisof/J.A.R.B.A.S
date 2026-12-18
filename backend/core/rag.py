@@ -141,7 +141,7 @@ def hybrid_retrieve(
     partes = ["=== FONTES PRINCIPAIS (COFRE - BUSCA HÍBRIDA) ==="]
     for item in primary_items:
         chunk_text, page_num = chunk_by_id.get(item.id, (None, None))
-        texto = (chunk_text or _get_item_text(item, backend_root))[:8000]
+        texto = (chunk_text or _get_item_text(item, backend_root))[:1800]
         page_label = f" | Página {page_num}" if page_num else ""
         partes.append(f"[{item.item_type.upper()}: {item.title}{page_label}]\n{texto}\n")
         sources.append({
@@ -155,7 +155,7 @@ def hybrid_retrieve(
     if neighbor_entries:
         partes.append("=== CONTEXTO RELACIONADO (GRAFO DE CONHECIMENTO) ===")
         for neighbor, via_title, link_type in neighbor_entries:
-            texto = _get_item_text(neighbor, backend_root)[:3000]
+            texto = _get_item_text(neighbor, backend_root)[:800]
             partes.append(
                 f"[{neighbor.item_type.upper()}: {neighbor.title}] (Conectado a '{via_title}' via {link_type})\n{texto}\n"
             )

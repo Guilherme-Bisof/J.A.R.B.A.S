@@ -146,7 +146,8 @@ def send_message(req: SendRequest, session: Session = Depends(get_session)):
         .where(Message.conversation_id == conv.id)
         .order_by(Message.created_at.asc())
     ).all()
-    ai_messages = [{"role": msg.role, "content": msg.content} for msg in history]
+    # Janela enxuta das ultimas 10 mensagens para resposta rapida (< 2s TTFT)
+    ai_messages = [{"role": msg.role, "content": msg.content} for msg in history[-10:]]
 
     contexto_text, sources = buscar_contexto_com_fontes(
         session, req.content, project_id=conv.project_id
@@ -196,7 +197,8 @@ def send_message_stream(req: SendRequest, session: Session = Depends(get_session
         .where(Message.conversation_id == conv.id)
         .order_by(Message.created_at.asc())
     ).all()
-    ai_messages = [{"role": msg.role, "content": msg.content} for msg in history]
+    # Janela enxuta das ultimas 10 mensagens para resposta rapida (< 2s TTFT)
+    ai_messages = [{"role": msg.role, "content": msg.content} for msg in history[-10:]]
 
     contexto_text, sources = buscar_contexto_com_fontes(
         session, req.content, project_id=conv.project_id

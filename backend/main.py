@@ -1,6 +1,9 @@
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from database import create_db_and_tables
 from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice
 
@@ -43,3 +46,22 @@ app.include_router(voice.router, prefix="/api/voice", tags=["Voice"])
 def health():
     """Rota de diagnóstico simples para verificar se o sistema está operando."""
     return {"status": "online", "system": "J.A.R.B.A.S. Supreme"}
+
+
+# Servir build de producao do frontend (frontend/dist) quando disponivel (modo desktop / .exe)
+FRONTEND_DIST = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")
+)
+if os.path.isdir(FRONTEND_DIST):
+    assets_dir = os.path.join(FRONTEND_DIST, "assets")
+    if os.path.isdir(assets_dir):
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            return {"detail": "Not Found"}
+        candidate = os.path.join(FRONTEND_DIST, full_path)
+        if full_path and os.path.isfile(candidate):
+            return FileResponse(candidate)
+        return FileResponse(os.path.join(FRONTEND_DIST, "index.html"))
