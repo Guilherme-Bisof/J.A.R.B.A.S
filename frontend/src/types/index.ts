@@ -10,8 +10,9 @@ export interface MessageSource {
   id: string;
   title: string;
   item_type: string;
-  via: "direct" | "graph";
+  via: "direct" | "semantic" | "hybrid" | "graph";
   link_type?: string;
+  page_number?: number | null;
 }
 
 export interface Message {
@@ -118,6 +119,24 @@ export interface GraphEdge {
 export interface GraphData {
   nodes: GraphNode[];
   edges: GraphEdge[];
+}
+
+export interface DocumentChunkItem {
+  id: string;
+  chunk_index: number;
+  page_number: number | null;
+  content: string;
+  char_count: number;
+}
+
+export interface DocumentChunksResponse {
+  item_id: string;
+  title: string;
+  extension: string;
+  source: string;
+  total_pages: number;
+  total_chunks: number;
+  chunks: DocumentChunkItem[];
 }
 
 export interface KnowledgeLink {

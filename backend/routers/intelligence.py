@@ -8,6 +8,7 @@ from models import KnowledgeItem, KnowledgeLink, KnowledgeTagLink
 from routers.vault import _sync_category, _sync_tags, _serialize
 from core.ollama import process_knowledge_with_ollama, analyze_knowledge_with_ollama
 from core.fts import upsert_fts_item
+from core.embeddings import index_item_embeddings
 
 router = APIRouter()
 
@@ -152,4 +153,25 @@ async def global_relationships(session: Session = Depends(get_session)):
     """
     new_links_count = _run_global_relationships(session)
     return {"message": "Motor de Relacionamento concluído", "new_connections": new_links_count}
+
+
+@router.post("/embeddings/reindex")
+def reindex_all_embeddings(session: Session = Depends(get_session)):
+    """
+    Gera ou atualiza vetores de embedding locais (Ollama nomic-embed-text) para todos os itens do Cofre.
+    """
+    items = session.exec(select(KnowledgeItem)).all()
+    indexed_items = 0
+    total_vectors = 0
+    for item in items:
+        count = index_item_embeddings(session, item)
+        if count > 0:
+            indexed_items += 1
+            total_vectors += count
+    return {
+        "message": "Indexação vetorial concluída",
+        "total_items": len(items),
+        "indexed_items": indexed_items,
+        "total_vectors": total_vectors,
+    }
 

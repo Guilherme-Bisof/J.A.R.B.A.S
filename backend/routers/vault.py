@@ -6,9 +6,10 @@ from typing import List, Optional
 from datetime import datetime, timezone
 
 from database import get_session
-from models import KnowledgeItem, Tag, KnowledgeTagLink, KnowledgeLink, Category
+from models import KnowledgeItem, Tag, KnowledgeTagLink, KnowledgeLink, Category, DocumentChunk
 from core.fts import upsert_fts_item, delete_fts_item, search_fts
 from core.wikilinks import sync_wikilinks
+from core.embeddings import index_item_embeddings, delete_item_embeddings
 
 router = APIRouter()
 
@@ -216,6 +217,7 @@ def create_vault_item(item_data: VaultItemCreate, session: Session = Depends(get
     _sync_tags(session, item.id, item_data.tags)
     sync_wikilinks(session, item)
     upsert_fts_item(session, item)
+    index_item_embeddings(session, item)
     return _serialize(session, item)
 
 @router.patch("/{item_id}", response_model=VaultItemRead)
@@ -243,6 +245,7 @@ def update_vault_item(item_id: str, item_data: VaultItemUpdate, session: Session
 
     sync_wikilinks(session, item)
     upsert_fts_item(session, item)
+    index_item_embeddings(session, item)
     return _serialize(session, item)
 
 @router.delete("/{item_id}")
@@ -256,6 +259,12 @@ def delete_vault_item(item_id: str, session: Session = Depends(get_session)):
         full_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), item.source)
         if os.path.exists(full_path):
             os.remove(full_path)
+
+    # Deletar embeddings e chunks se existirem
+    delete_item_embeddings(session, item_id)
+    doc_chunks = session.exec(select(DocumentChunk).where(DocumentChunk.knowledge_id == item_id)).all()
+    for ch in doc_chunks:
+        session.delete(ch)
 
     # Deletar links de tags
     tag_links = session.exec(select(KnowledgeTagLink).where(KnowledgeTagLink.knowledge_id == item_id)).all()

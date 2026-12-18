@@ -74,6 +74,26 @@ class KnowledgeLink(SQLModel, table=True):
     link_type: str = "reference" # Tipos: related, child, parent, reference
     created_at: datetime = Field(default_factory=utc_now)
 
+#  Chunks de Documentos (Sprint 3 - Document Intelligence)
+class DocumentChunk(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    knowledge_id: str = Field(foreign_key="knowledgeitem.id", index=True)
+    chunk_index: int = Field(index=True)
+    page_number: Optional[int] = None
+    content: str
+    char_count: int = 0
+    created_at: datetime = Field(default_factory=utc_now)
+
+#  Embeddings Locais (Sprint 4 - RAG 2.0)
+class KnowledgeEmbedding(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    knowledge_id: str = Field(foreign_key="knowledgeitem.id", index=True)
+    chunk_id: Optional[str] = Field(default=None, foreign_key="documentchunk.id", index=True)
+    page_number: Optional[int] = None
+    model: str = "nomic-embed-text"
+    vector_json: str
+    created_at: datetime = Field(default_factory=utc_now)
+
 #  Chat 
 class Conversation(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)

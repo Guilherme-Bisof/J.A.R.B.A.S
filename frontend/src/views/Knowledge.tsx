@@ -10,7 +10,7 @@ import {
   projectsAPI,
 } from "../api/client";
 import { useStore } from "../store/useStore";
-import type { Knowledge, KnowledgeLink, CategoryItem, TagItem, GraphData, Project } from "../types";
+import type { Knowledge, KnowledgeLink, CategoryItem, TagItem, GraphData, Project, DocumentChunksResponse } from "../types";
 import {
   Library,
   Plus,
@@ -113,6 +113,7 @@ export default function KnowledgeView() {
   const [selectedItem, setSelectedItem] = useState<Knowledge | null>(null);
   const [itemLinks, setItemLinks] = useState<KnowledgeLink[]>([]);
   const [loadingLinks, setLoadingLinks] = useState(false);
+  const [docChunks, setDocChunks] = useState<DocumentChunksResponse | null>(null);
   const [newLinkTargetId, setNewLinkTargetId] = useState("");
   const [newLinkType, setNewLinkType] = useState("reference");
   const [savingLink, setSavingLink] = useState(false);
@@ -124,6 +125,7 @@ export default function KnowledgeView() {
   const [analyzerAnswer, setAnalyzerAnswer] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [mappingGlobal, setMappingGlobal] = useState(false);
+  const [reindexingVec, setReindexingVec] = useState(false);
 
   const loadTaxonomy = async () => {
     try {
@@ -313,6 +315,7 @@ export default function KnowledgeView() {
     setAnalyzerAnswer("");
     setAnalyzerInput("");
     setNewLinkTargetId("");
+    setDocChunks(null);
     setLoadingLinks(true);
     try {
       const res = await linksAPI.getLinks(k.id);
@@ -321,6 +324,12 @@ export default function KnowledgeView() {
       setItemLinks([]);
     } finally {
       setLoadingLinks(false);
+    }
+    if (k.item_type === "document") {
+      documentsAPI
+        .getChunks(k.id)
+        .then((r) => setDocChunks(r.data))
+        .catch(() => setDocChunks(null));
     }
   };
 
@@ -489,6 +498,45 @@ export default function KnowledgeView() {
             <span className="text-sm text-j-muted italic">Sem conteúdo.</span>
           )}
         </div>
+
+        {/* Metadados e Chunks do Documento (Sprint 3) */}
+        {selectedItem.item_type === "document" && docChunks && (
+          <div className="hud-panel rounded-lg p-5 mb-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-xs font-mono font-semibold text-j-purpleBright uppercase tracking-[0.14em]">
+                DOCUMENT_INTELLIGENCE // {docChunks.extension.toUpperCase()} · {docChunks.total_pages} PÁG. · {docChunks.total_chunks} CHUNKS
+              </h2>
+              <span className="text-[10px] font-mono text-j-muted truncate max-w-xs">
+                {docChunks.source}
+              </span>
+            </div>
+            {docChunks.chunks.length === 0 ? (
+              <p className="text-xs text-j-muted italic">
+                Documento anterior à Sprint 3 (sem chunks indexados). Faça re-upload para gerar chunks por página.
+              </p>
+            ) : (
+              <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                {docChunks.chunks.map((ch) => (
+                  <div
+                    key={ch.id}
+                    className="bg-j-surface border border-j-border rounded-md p-3"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-mono text-j-purpleBright mb-1">
+                      <span>
+                        CHUNK #{ch.chunk_index + 1}
+                        {ch.page_number ? ` · PÁG. ${ch.page_number}` : ""}
+                      </span>
+                      <span className="text-j-dim">{ch.char_count} chars</span>
+                    </div>
+                    <p className="text-xs text-j-muted line-clamp-3 leading-relaxed">
+                      {ch.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Painel de Links e Backlinks */}
         <div className="hud-panel rounded-lg p-5 mb-4">
@@ -730,6 +778,27 @@ export default function KnowledgeView() {
             <button
               onClick={async () => {
                 try {
+                  setReindexingVec(true);
+                  const res = await intelligenceAPI.reindexEmbeddings();
+                  alert(
+                    `Indexação vetorial concluída!\n${res.data.indexed_items}/${res.data.total_items} itens indexados (${res.data.total_vectors} vetores locais).`,
+                  );
+                } catch {
+                  alert("Erro ao indexar vetores. Verifique se o Ollama está ativo com nomic-embed-text.");
+                } finally {
+                  setReindexingVec(false);
+                }
+              }}
+              disabled={reindexingVec}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-j-card hover:bg-j-hover text-j-purpleBright text-xs font-medium border border-j-border hover:border-j-purple/40 transition-all disabled:opacity-50"
+              title="Gerar embeddings locais (nomic-embed-text) para busca semântica"
+            >
+              {reindexingVec ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BrainCircuit className="w-3.5 h-3.5" />}
+              {reindexingVec ? "Indexando..." : "Indexar Vetores"}
+            </button>
+            <button
+              onClick={async () => {
+                try {
                   setMappingGlobal(true);
                   const res = await intelligenceAPI.runGlobalRelationships();
                   alert(
@@ -756,11 +825,11 @@ export default function KnowledgeView() {
             </button>
             <label className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-j-card hover:bg-j-hover text-j-purpleBright text-xs font-medium border border-j-border hover:border-j-purple/40 transition-all cursor-pointer">
               <Upload className="w-3.5 h-3.5" />
-              {uploading ? "Enviando..." : "Upload PDF/TXT"}
+              {uploading ? "Enviando..." : "Upload Arquivo"}
               <input
                 type="file"
                 className="hidden"
-                accept=".pdf,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css"
+                accept=".pdf,.docx,.xlsx,.txt,.md,.csv,.json,.py,.js,.ts,.html,.css"
                 onChange={handleUpload}
               />
             </label>

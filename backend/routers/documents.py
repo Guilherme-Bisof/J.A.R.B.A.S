@@ -6,41 +6,22 @@ from typing import Optional
 from datetime import datetime, timezone
 
 from database import get_session
-from models import KnowledgeItem, Tag, KnowledgeTagLink, KnowledgeLink, Category
+from models import KnowledgeItem, Tag, KnowledgeTagLink, KnowledgeLink, Category, DocumentChunk
 from routers.vault import _sync_tags, _sync_category, _serialize
 from core.fts import upsert_fts_item, delete_fts_item
 from core.wikilinks import sync_wikilinks
+from core.extractors import extract_document_pages, pages_to_full_text, chunk_pages
+from core.embeddings import index_item_embeddings, delete_item_embeddings
 
 router = APIRouter()
 
 VAULT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "vault", "documents")
 os.makedirs(VAULT_DIR, exist_ok=True)
 
-ALLOWED_EXTENSIONS = {".pdf", ".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".css"}
+ALLOWED_EXTENSIONS = {
+    ".pdf", ".docx", ".xlsx", ".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".css"
+}
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20MB
-
-def _extract_text(filepath: str, extension: str) -> str:
-    """Extrai texto de um arquivo baseado na sua extensão."""
-    if extension == ".pdf":
-        try:
-            from PyPDF2 import PdfReader
-            reader = PdfReader(filepath)
-            text = ""
-            for page in reader.pages:
-                page_text = page.extract_text()
-                if page_text:
-                    text += page_text + "\n\n"
-            return text.strip() if text.strip() else "(PDF sem texto extraível)"
-        except Exception as e:
-            return f"(Erro ao extrair PDF: {str(e)})"
-    else:
-        # Para TXT, MD, CSV, código-fonte, etc.
-        try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                return f.read()
-        except UnicodeDecodeError:
-            with open(filepath, "r", encoding="latin-1") as f:
-                return f.read()
 
 @router.post("/upload")
 def upload_document(
@@ -84,8 +65,10 @@ def upload_document(
             os.remove(filepath)
         raise
     
-    # Extrair texto
-    extracted_text = _extract_text(filepath, ext)
+    # Extrair texto pagina por pagina e gerar chunks (Sprint 3)
+    pages = extract_document_pages(filepath, ext)
+    extracted_text = pages_to_full_text(pages)
+    chunks_data = chunk_pages(pages)
     
     # Encontrar ou criar a categoria
     cat_id = _sync_category(session, category)
@@ -102,12 +85,26 @@ def upload_document(
     session.add(item)
     session.commit()
     session.refresh(item)
+
+    # Persistir DocumentChunks com numero de pagina
+    for ch in chunks_data:
+        session.add(
+            DocumentChunk(
+                knowledge_id=item.id,
+                chunk_index=ch["chunk_index"],
+                page_number=ch["page_number"],
+                content=ch["content"],
+                char_count=ch["char_count"],
+            )
+        )
+    session.commit()
     
-    # Sincronizar tags, wikilinks e indice FTS5
+    # Sincronizar tags, wikilinks, indice FTS5 e embeddings locais
     if tags:
         _sync_tags(session, item.id, tags)
     sync_wikilinks(session, item)
     upsert_fts_item(session, item)
+    index_item_embeddings(session, item)
 
     return _serialize(session, item)
 
@@ -120,6 +117,41 @@ def list_documents(session: Session = Depends(get_session)):
         .order_by(KnowledgeItem.updated_at.desc())
     ).all()
     return [_serialize(session, item) for item in items]
+
+@router.get("/{item_id}/chunks")
+def get_document_chunks(item_id: str, session: Session = Depends(get_session)):
+    """Retorna os chunks e metadados de pagina de um documento."""
+    item = session.get(KnowledgeItem, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Documento não encontrado.")
+
+    chunks = session.exec(
+        select(DocumentChunk)
+        .where(DocumentChunk.knowledge_id == item_id)
+        .order_by(DocumentChunk.chunk_index.asc())
+    ).all()
+
+    pages = {c.page_number for c in chunks if c.page_number is not None}
+    _, ext = os.path.splitext((item.title or "").lower())
+
+    return {
+        "item_id": item.id,
+        "title": item.title,
+        "extension": ext or "unknown",
+        "source": item.source,
+        "total_pages": len(pages) if pages else (1 if chunks else 0),
+        "total_chunks": len(chunks),
+        "chunks": [
+            {
+                "id": c.id,
+                "chunk_index": c.chunk_index,
+                "page_number": c.page_number,
+                "content": c.content,
+                "char_count": c.char_count,
+            }
+            for c in chunks
+        ],
+    }
 
 @router.delete("/{item_id}")
 def delete_document(item_id: str, session: Session = Depends(get_session)):
@@ -136,6 +168,12 @@ def delete_document(item_id: str, session: Session = Depends(get_session)):
         if os.path.exists(full_path):
             os.remove(full_path)
     
+    # Deletar embeddings e chunks do documento
+    delete_item_embeddings(session, item_id)
+    chunks = session.exec(select(DocumentChunk).where(DocumentChunk.knowledge_id == item_id)).all()
+    for ch in chunks:
+        session.delete(ch)
+
     # Deletar links de tags
     links = session.exec(select(KnowledgeTagLink).where(KnowledgeTagLink.knowledge_id == item_id)).all()
     for link in links:

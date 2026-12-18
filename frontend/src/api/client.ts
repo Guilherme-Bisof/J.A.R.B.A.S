@@ -10,6 +10,7 @@ import type {
   CategoryItem,
   TagItem,
   GraphData,
+  DocumentChunksResponse,
 } from "../types";
 
 const http = axios.create({
@@ -64,6 +65,8 @@ export const documentsAPI = {
     });
   },
   list: () => http.get<any[]>("/documents/list"),
+  getChunks: (id: string) =>
+    http.get<DocumentChunksResponse>(`/documents/${id}/chunks`),
   delete: (id: string) => http.delete(`/documents/${id}`),
 };
 
@@ -71,6 +74,10 @@ export const intelligenceAPI = {
   process: (itemId: string) => http.post<any>(`/intelligence/process/${itemId}`),
   analyze: (itemId: string, question: string) => http.post<{answer: string}>(`/intelligence/analyze/${itemId}`, { question }),
   runGlobalRelationships: () => http.post<{message: string, new_connections: number}>(`/intelligence/relationships/global`),
+  reindexEmbeddings: () =>
+    http.post<{ message: string; total_items: number; indexed_items: number; total_vectors: number }>(
+      `/intelligence/embeddings/reindex`,
+    ),
 };
 
 export const chatAPI = {

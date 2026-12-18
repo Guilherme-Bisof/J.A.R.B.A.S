@@ -10,6 +10,7 @@ AI_PROVIDER: str = os.getenv("AI_PROVIDER", "ollama")
 # Se for usar Ollama
 OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "llama3")
+OLLAMA_EMBED_MODEL: str = os.getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text")
 
 # Prompt base do sistema 
 SYSTEM_PROMPT = """Você é o J.A.R.B.A.S. — Just A Rather Brilliant Autonomous System.

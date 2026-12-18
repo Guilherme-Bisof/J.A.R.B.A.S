@@ -30,6 +30,7 @@ interface AppState {
   setMessages: (v: Message[]) => void;
   pushMessage: (v: Message) => void;
   replaceMessage: (tempId: string, realMsg: Message) => void;
+  appendMessageContent: (msgId: string, token: string) => void;
   setConvTyping: (convId: string, typing: boolean) => void;
   markConvUnread: (convId: string) => void;
   clearConvUnread: (convId: string) => void;
@@ -92,6 +93,12 @@ export const useStore = create<AppState>((set) => ({
   replaceMessage: (tempId, realMsg) =>
     set((s) => ({
       messages: s.messages.map((m) => (m.id === tempId ? realMsg : m)),
+    })),
+  appendMessageContent: (msgId, token) =>
+    set((s) => ({
+      messages: s.messages.map((m) =>
+        m.id === msgId ? { ...m, content: m.content + token } : m,
+      ),
     })),
   setConvTyping: (convId, typing) =>
     set((s) => {

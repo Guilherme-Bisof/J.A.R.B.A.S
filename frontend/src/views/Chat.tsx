@@ -21,11 +21,55 @@ import {
   Bell,
   X,
   FolderGit2,
+  Eye,
+  AlertTriangle,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import MarkdownViewer from "../components/MarkdownViewer";
-import JarbasCore from "../components/JarbasCore";
+import JarbasPresence, { type PresenceState } from "../components/JarbasPresence";
+
+/** Remove marcacoes Markdown para o narrador TTS falar texto limpo sem travar */
+function stripMarkdownForSpeech(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, " bloco de código omitido. ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, t, alias) => alias || t)
+    .replace(/!\[.*?\]\(.*?\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[*_~>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Escolhe a melhor voz pt-BR disponivel (prioriza vozes Natural/Neural/Google) */
+function pickBestPortugueseVoice(): SpeechSynthesisVoice | null {
+  if (!("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  const ptVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("pt"));
+  if (ptVoices.length === 0) return null;
+
+  const preferred =
+    ptVoices.find((v) => /natural|neural|google|antonio|francisca/i.test(v.name)) ||
+    ptVoices.find((v) => v.lang.toLowerCase() === "pt-br") ||
+    ptVoices[0];
+  return preferred || null;
+}
+
+const VOICE_ERROR_MSG: Record<string, string> = {
+  "not-allowed":
+    "Permissão de microfone bloqueada. Libere o microfone no cadeado da barra de endereço do navegador.",
+  "service-not-allowed":
+    "Serviço de reconhecimento de voz bloqueado pelo navegador.",
+  "audio-capture":
+    "Nenhum microfone foi detectado pelo sistema. Verifique seu dispositivo de entrada no Windows.",
+  network:
+    "O reconhecimento de voz nativo do navegador (Chrome/Edge) falhou na conexão com o servidor de voz (comum no Brave ou offline). Na Sprint 6 entrará o Whisper 100% local.",
+  "no-speech":
+    "Nenhuma fala foi detectada. Clique no microfone e fale logo em seguida.",
+  aborted: "Captura de voz interrompida.",
+};
 
 export default function Chat() {
   const store = useStore();
@@ -33,6 +77,9 @@ export default function Chat() {
   const [input, setInput] = useState("");
   const [ttsOn, setTtsOn] = useState(false);
   const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [showPresenceHeader, setShowPresenceHeader] = useState(false);
   const [loadingConvs, setLoadingConvs] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [toast, setToast] = useState<{ convId: string; title: string } | null>(null);
@@ -47,6 +94,13 @@ export default function Chat() {
   const isActiveTyping = Boolean(
     store.activeConvId && store.typingByConv[store.activeConvId],
   );
+  const presenceState: PresenceState = listening
+    ? "listening"
+    : isActiveTyping
+      ? "thinking"
+      : speaking
+        ? "speaking"
+        : "idle";
   const activeConv = store.conversations.find((c) => c.id === store.activeConvId) || null;
   const activeConvProject = activeConv?.project_id
     ? projects.find((p) => p.id === activeConv.project_id) || null
@@ -116,9 +170,12 @@ export default function Chat() {
     if (!text || !targetConvId || store.typingByConv[targetConvId]) return;
 
     setInput("");
-    const tempId = `temp-${Date.now()}`;
+    const tempUserId = `temp-u-${Date.now()}`;
+    const tempAsstId = `temp-a-${Date.now()}`;
+    let streamBubbleAdded = false;
+
     store.pushMessage({
-      id: tempId,
+      id: tempUserId,
       conversation_id: targetConvId,
       role: "user",
       content: text,
@@ -127,41 +184,111 @@ export default function Chat() {
     store.setConvTyping(targetConvId, true);
 
     try {
-      const r = await chatAPI.send(targetConvId, text);
-      const currentState = useStore.getState();
-      const targetConv = currentState.conversations.find((c) => c.id === targetConvId);
-      const resolvedTitle =
-        targetConv && targetConv.title !== "New Conversation"
-          ? targetConv.title
-          : r.data.user_message.content.slice(0, 45) +
-            (r.data.user_message.content.length > 45 ? "…" : "");
+      const response = await fetch("/api/chat/send/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversation_id: targetConvId, content: text }),
+      });
 
-      if (targetConv) {
-        currentState.updateConversation({
-          ...targetConv,
-          title: resolvedTitle,
-          updated_at: new Date().toISOString(),
-        });
+      if (!response.ok || !response.body) {
+        throw new Error(`HTTP ${response.status}`);
       }
 
-      // So injeta na tela se o usuario AINDA estiver nessa mesma conversa
-      if (currentState.activeConvId === targetConvId) {
-        currentState.replaceMessage(tempId, r.data.user_message);
-        currentState.pushMessage(r.data.assistant_message);
-      } else {
-        // Usuario mudou de chat -> marca como nao lido e dispara notificacao HUD
-        currentState.markConvUnread(targetConvId);
-        setToast({ convId: targetConvId, title: resolvedTitle });
-      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let streamSources: Message["sources"] = [];
 
-      // TTS apenas se o usuario ainda estiver no chat ativo
-      if (ttsOn && currentState.activeConvId === targetConvId && "speechSynthesis" in window) {
-        const utt = new SpeechSynthesisUtterance(
-          r.data.assistant_message.content,
-        );
-        utt.lang = "pt-BR";
-        utt.rate = 1.05;
-        window.speechSynthesis.speak(utt);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const events = buffer.split("\n\n");
+        buffer = events.pop() || "";
+
+        for (const rawEvent of events) {
+          const line = rawEvent.trim();
+          if (!line.startsWith("data:")) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+
+          let evt: any;
+          try {
+            evt = JSON.parse(jsonStr);
+          } catch {
+            continue;
+          }
+
+          const cur = useStore.getState();
+
+          if (evt.type === "meta") {
+            streamSources = evt.sources || [];
+            if (cur.activeConvId === targetConvId && evt.user_message) {
+              cur.replaceMessage(tempUserId, evt.user_message);
+            }
+          } else if (evt.type === "token" && evt.content) {
+            if (cur.activeConvId === targetConvId) {
+              if (!streamBubbleAdded) {
+                streamBubbleAdded = true;
+                cur.pushMessage({
+                  id: tempAsstId,
+                  conversation_id: targetConvId,
+                  role: "assistant",
+                  content: evt.content,
+                  sources: streamSources,
+                  created_at: new Date().toISOString(),
+                });
+              } else {
+                cur.appendMessageContent(tempAsstId, evt.content);
+              }
+            }
+          } else if (evt.type === "done" && evt.assistant_message) {
+            const targetConv = cur.conversations.find((c) => c.id === targetConvId);
+            const resolvedTitle =
+              evt.title ||
+              (targetConv && targetConv.title !== "New Conversation"
+                ? targetConv.title
+                : text.slice(0, 45) + (text.length > 45 ? "…" : ""));
+
+            if (targetConv) {
+              cur.updateConversation({
+                ...targetConv,
+                title: resolvedTitle,
+                updated_at: new Date().toISOString(),
+              });
+            }
+
+            if (cur.activeConvId === targetConvId) {
+              if (streamBubbleAdded) {
+                cur.replaceMessage(tempAsstId, evt.assistant_message);
+              } else {
+                cur.pushMessage(evt.assistant_message);
+              }
+            } else {
+              cur.markConvUnread(targetConvId);
+              setToast({ convId: targetConvId, title: resolvedTitle });
+            }
+
+            // TTS limpo com selecao da melhor voz pt-BR
+            if (ttsOn && cur.activeConvId === targetConvId && "speechSynthesis" in window) {
+              const cleanText = stripMarkdownForSpeech(evt.assistant_message.content);
+              if (cleanText) {
+                window.speechSynthesis.cancel();
+                const utt = new SpeechSynthesisUtterance(cleanText);
+                utt.lang = "pt-BR";
+                utt.rate = 1.02;
+                utt.pitch = 0.96;
+                const voice = pickBestPortugueseVoice();
+                if (voice) utt.voice = voice;
+                utt.onstart = () => setSpeaking(true);
+                utt.onend = () => setSpeaking(false);
+                utt.onerror = () => setSpeaking(false);
+                window.speechSynthesis.speak(utt);
+              }
+            }
+          }
+        }
       }
     } catch {
       const currentState = useStore.getState();
@@ -188,11 +315,14 @@ export default function Chat() {
   };
 
   const toggleVoice = () => {
+    setVoiceError(null);
     const SR =
       (window as any).SpeechRecognition ||
       (window as any).webkitSpeechRecognition;
     if (!SR) {
-      alert("Speech recognition not supported. Use Chrome or Edge.");
+      setVoiceError(
+        "Reconhecimento de voz não suportado neste navegador. Use Google Chrome ou Microsoft Edge.",
+      );
       return;
     }
     if (listening) {
@@ -200,15 +330,35 @@ export default function Chat() {
       setListening(false);
       return;
     }
-    const rec = new SR();
-    rec.lang = "pt-BR";
-    rec.continuous = false;
-    rec.onresult = (e: any) => setInput((p) => p + e.results[0][0].transcript);
-    rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
-    rec.start();
-    recRef.current = rec;
-    setListening(true);
+    try {
+      const rec = new SR();
+      rec.lang = "pt-BR";
+      rec.continuous = false;
+      rec.interimResults = true;
+      const baseInput = input ? input + " " : "";
+      rec.onresult = (e: any) => {
+        let transcript = "";
+        for (let i = 0; i < e.results.length; i++) {
+          transcript += e.results[i][0].transcript;
+        }
+        setInput(baseInput + transcript);
+      };
+      rec.onend = () => setListening(false);
+      rec.onerror = (e: any) => {
+        setListening(false);
+        const code = e?.error || "unknown";
+        setVoiceError(
+          VOICE_ERROR_MSG[code] ||
+            `Erro no reconhecimento de voz (${code}).`,
+        );
+      };
+      rec.start();
+      recRef.current = rec;
+      setListening(true);
+    } catch (err: any) {
+      setListening(false);
+      setVoiceError(`Não foi possível iniciar o microfone: ${err?.message || "erro desconhecido"}`);
+    }
   };
 
   return (
@@ -324,39 +474,54 @@ export default function Chat() {
           </div>
         )}
         {!store.activeConvId ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-5 text-center p-8 animate-hud-enter">
-            <JarbasCore size="lg" active />
-            <div>
-              <p className="text-[10px] font-mono text-j-purpleBright tracking-[0.22em] uppercase mb-1.5">
-                NEURAL_LINK // STANDBY
-              </p>
+          <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center p-6 animate-hud-enter overflow-y-auto">
+            <JarbasPresence state={presenceState} />
+            <div className="mt-1">
               <h2 className="text-xl font-bold text-white mb-1">
                 J.A.R.B.A.S. Pronto
               </h2>
-              <p className="text-j-muted text-sm max-w-xs">
-                Inicie uma conversa para consultar o Cofre local, planejar projetos ou analisar documentos.
+              <p className="text-j-muted text-xs max-w-md">
+                Inicie uma conversa para consultar o Cofre local, isolar contexto de um projeto ou analisar documentos.
               </p>
             </div>
             <button
               onClick={newConversation}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-j-purple/15
-                         hover:bg-j-purple/25 text-j-purpleBright font-mono text-xs tracking-wider uppercase transition-all border border-j-purple/40"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-j-purple/20
+                         hover:bg-j-purple/30 text-white font-mono text-xs tracking-wider uppercase transition-all border border-j-purple/50"
             >
-              <Plus className="w-4 h-4" /> Nova Conversa
+              <Plus className="w-4 h-4 text-j-purpleBright" /> Nova Conversa
             </button>
           </div>
         ) : (
           <>
-            {/* Banner de contexto isolado do Projeto */}
-            {activeConvProject && (
-              <div className="px-6 py-2 bg-j-surface border-b border-j-border flex items-center justify-between text-[11px] font-mono">
+            {/* Barra superior da conversa (Projeto + Toggle Presenca Gideon) */}
+            <div className="px-6 py-2 bg-j-surface border-b border-j-border flex items-center justify-between text-[11px] font-mono">
+              {activeConvProject ? (
                 <span className="flex items-center gap-2 text-j-purpleBright">
                   <FolderGit2 className="w-3.5 h-3.5" />
                   CONTEXTO ISOLADO // PROJETO: {activeConvProject.name}
                 </span>
-                <span className="text-[10px] text-j-muted">
-                  RAG restrito aos itens deste projeto
+              ) : (
+                <span className="text-j-muted">
+                  ESCOPO // COFRE GERAL + GRAFO
                 </span>
+              )}
+              <button
+                onClick={() => setShowPresenceHeader(!showPresenceHeader)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10px] transition-colors ${
+                  showPresenceHeader
+                    ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
+                    : "bg-j-card text-j-muted border-j-border hover:text-j-text"
+                }`}
+              >
+                <Eye className="w-3 h-3" />
+                {showPresenceHeader ? "Ocultar Presença" : "Modo Presença"}
+              </button>
+            </div>
+
+            {showPresenceHeader && (
+              <div className="bg-j-bg border-b border-j-border py-2 flex justify-center animate-hud-enter">
+                <JarbasPresence compact state={presenceState} />
               </div>
             )}
 
@@ -395,6 +560,20 @@ export default function Chat() {
 
             {/* Input */}
             <div className="p-4 border-t border-j-border">
+              {voiceError && (
+                <div className="mb-2.5 px-3 py-2 rounded-lg bg-j-card border border-j-red/40 flex items-center justify-between gap-2 text-xs text-j-red animate-hud-enter">
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                    {voiceError}
+                  </span>
+                  <button
+                    onClick={() => setVoiceError(null)}
+                    className="text-j-muted hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
               <div className="flex gap-2 items-end bg-j-card border border-j-border rounded-xl p-2">
                 <textarea
                   ref={inputRef}
@@ -539,11 +718,18 @@ function Bubble({ msg }: { msg: Message }) {
                       title={
                         src.via === "graph"
                           ? `Puxado via grafo (${src.link_type || "link"}) — clique para abrir`
-                          : `Match direto no Cofre (${src.item_type}) — clique para abrir`
+                          : src.via === "semantic"
+                            ? `Match semântico por significado (${src.item_type}) — clique para abrir`
+                            : src.via === "hybrid"
+                              ? `Match híbrido FTS5 + Semântico (${src.item_type}) — clique para abrir`
+                              : `Match direto no Cofre (${src.item_type}) — clique para abrir`
                       }
                     >
                       {src.via === "graph" && <Network className="w-2.5 h-2.5" />}
-                      <span>{src.title}</span>
+                      <span>
+                        {src.title}
+                        {src.page_number ? ` · Pág. ${src.page_number}` : ""}
+                      </span>
                     </button>
                   ))}
                 </>
