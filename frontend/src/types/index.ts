@@ -75,6 +75,27 @@ export interface TagItem {
   created_at: string;
 }
 
+export interface GraphNode {
+  id: string;
+  title: string;
+  item_type: string;
+  category: string;
+  importance: number;
+  degree: number;
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  link_type: string;
+}
+
+export interface GraphData {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
 export interface KnowledgeLink {
   id: string;
   from_id: string;

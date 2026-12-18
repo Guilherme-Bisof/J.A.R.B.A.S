@@ -89,9 +89,22 @@ def delete_fts_item(session: Session, item_id: str) -> None:
     session.commit()
 
 
-def _build_fts_query(raw_query: str) -> str:
+STOPWORDS_PT_EN = {
+    "como", "para", "qual", "quais", "quem", "onde", "quando", "porque", "por",
+    "uma", "uns", "umas", "com", "sem", "sobre", "entre", "isso", "isto", "esse",
+    "essa", "este", "esta", "eles", "elas", "voce", "voces", "mais", "menos",
+    "muito", "muita", "pelo", "pela", "pelos", "pelas", "pode", "posso", "fazer",
+    "faz", "calcula", "calcular", "explica", "explique", "diga", "fale", "quero",
+    "saber", "tambem", "aqui", "hoje", "agora", "seus", "suas", "nosso", "nossa",
+    "the", "and", "for", "with", "that", "this", "from", "what", "how", "why",
+}
+
+
+def _build_fts_query(raw_query: str, filter_stopwords: bool = False) -> str:
     """Converte a query do usuario em tokens FTS5 seguros com busca por prefixo."""
     tokens = re.findall(r"[\wÀ-ÿ]+", raw_query.strip(), flags=re.UNICODE)
+    if filter_stopwords:
+        tokens = [t for t in tokens if len(t) > 2 and t.lower() not in STOPWORDS_PT_EN]
     if not tokens:
         return ""
     # Aspas evitam erro de sintaxe com palavras reservadas (AND, OR, NOT) e * habilita prefix match
@@ -106,12 +119,13 @@ def search_fts(
     tag: Optional[str] = None,
     project_id: Optional[str] = None,
     limit: int = 50,
+    filter_stopwords: bool = False,
 ) -> List[Tuple[KnowledgeItem, Optional[str]]]:
     """
     Executa busca offline combinando FTS5 (BM25 + snippet) com filtros SQL.
     Retorna lista de tuplas (KnowledgeItem, snippet_html | None).
     """
-    fts_query = _build_fts_query(query)
+    fts_query = _build_fts_query(query, filter_stopwords=filter_stopwords)
 
     # Resolver filtros auxiliares
     cat_id: Optional[str] = None

@@ -100,6 +100,58 @@ def _serialize(session: Session, item: KnowledgeItem, snippet: Optional[str] = N
     cat_str = _get_category_str(session, item.category_id)
     return VaultItemRead(**item.model_dump(), tags=tags_str, category=cat_str, snippet=snippet)
 
+class GraphNode(BaseModel):
+    id: str
+    title: str
+    item_type: str
+    category: str
+    importance: int
+    degree: int
+
+class GraphEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    link_type: str
+
+class GraphResponse(BaseModel):
+    nodes: List[GraphNode]
+    edges: List[GraphEdge]
+
+@router.get("/graph", response_model=GraphResponse)
+def get_vault_graph(session: Session = Depends(get_session)):
+    """Retorna nos (KnowledgeItem) e arestas (KnowledgeLink) para o Graph View."""
+    items = session.exec(select(KnowledgeItem)).all()
+    links = session.exec(select(KnowledgeLink)).all()
+
+    valid_ids = {item.id for item in items}
+    degree_map = {item.id: 0 for item in items}
+    edges: List[GraphEdge] = []
+
+    for link in links:
+        if link.from_id in valid_ids and link.to_id in valid_ids:
+            degree_map[link.from_id] += 1
+            degree_map[link.to_id] += 1
+            edges.append(GraphEdge(
+                id=link.id,
+                source=link.from_id,
+                target=link.to_id,
+                link_type=link.link_type,
+            ))
+
+    nodes = [
+        GraphNode(
+            id=item.id,
+            title=item.title,
+            item_type=item.item_type,
+            category=_get_category_str(session, item.category_id),
+            importance=item.importance,
+            degree=degree_map.get(item.id, 0),
+        )
+        for item in items
+    ]
+    return GraphResponse(nodes=nodes, edges=edges)
+
 @router.get("/search", response_model=List[VaultItemRead])
 def search_vault_items(
     q: str = "",

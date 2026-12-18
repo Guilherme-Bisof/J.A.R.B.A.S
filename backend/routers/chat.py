@@ -3,14 +3,15 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException
-from sqlmodel import Session, select
+from sqlmodel import Session, select, or_
 from pydantic import BaseModel
 
 from database import get_session
-from models import Conversation, Message, KnowledgeItem 
+from models import Conversation, Message, KnowledgeItem, KnowledgeLink
 from config import SYSTEM_PROMPT, OLLAMA_BASE_URL, OLLAMA_MODEL
 from core.ai.provider import OllamaProvider
-from core.processor import extrair_texto 
+from core.processor import extrair_texto
+from core.fts import search_fts, STOPWORDS_PT_EN
 
 router = APIRouter()
 
@@ -25,35 +26,86 @@ class SendResponse(BaseModel):
     user_message: dict
     assistant_message: dict
 
+def _get_item_text(item: KnowledgeItem, backend_root: str) -> str:
+    if item.item_type == "document":
+        texto_doc = item.content or ""
+        if not texto_doc and item.source and not item.source.lower().endswith(".pdf"):
+            full_path = item.source if os.path.isabs(item.source) else os.path.join(backend_root, item.source)
+            if os.path.exists(full_path):
+                texto_doc = extrair_texto(full_path)
+        return texto_doc
+    return item.content or ""
+
+
 def buscar_contexto_avancado(session: Session, pergunta: str) -> str:
-    contexto_acumulado = ""
-    pergunta_limpa = re.sub(r'[^\w\s]', '', pergunta)
-    palavras_chave = [p.lower() for p in pergunta_limpa.split() if len(p) > 3]
-
-    if not palavras_chave:
-        return ""
-
-    itens = session.exec(select(KnowledgeItem)).all()
-    
+    """
+    RAG local com FTS5 (BM25 + sem acentos) + expansao de 1 salto no grafo (KnowledgeLink).
+    """
     backend_root = os.path.dirname(os.path.dirname(__file__))
 
-    for item in itens:
-        texto_item = f"{item.title} {item.content}".lower()
+    # 1. Busca primaria via SQLite FTS5 (top 5, ignorando stopwords genericas)
+    fts_matches = search_fts(session, query=pergunta, limit=5, filter_stopwords=True)
+    primary_items = [item for item, _snip in fts_matches]
 
-        if item.item_type == "document":
-            texto_doc = item.content or ""
-            if not texto_doc and item.source and not item.source.lower().endswith(".pdf"):
-                full_path = item.source if os.path.isabs(item.source) else os.path.join(backend_root, item.source)
-                if os.path.exists(full_path):
-                    texto_doc = extrair_texto(full_path)
+    # Fallback por palavras-chave relevantes caso FTS5 nao retorne nada
+    if not primary_items:
+        pergunta_limpa = re.sub(r'[^\w\s]', '', pergunta)
+        palavras_chave = [
+            p.lower() for p in pergunta_limpa.split()
+            if len(p) > 3 and p.lower() not in STOPWORDS_PT_EN
+        ]
+        if not palavras_chave:
+            return ""
+        for item in session.exec(select(KnowledgeItem)).all():
+            texto = _get_item_text(item, backend_root)
+            if any(p in f"{item.title} {texto}".lower() for p in palavras_chave):
+                primary_items.append(item)
+                if len(primary_items) >= 5:
+                    break
 
-            if any(palavra in f"{item.title} {texto_doc}".lower() for palavra in palavras_chave):
-                contexto_acumulado += f"DOCUMENTO [{item.title}]:\nCONTEÚDO: {texto_doc[:15000]}\n\n"
-        else:
-            if any(palavra in texto_item for palavra in palavras_chave):
-                contexto_acumulado += f"CONHECIMENTO [{item.title}] (Tipo: {item.item_type}):\nCONTEÚDO: {item.content}\n\n"
+    if not primary_items:
+        return ""
 
-    return contexto_acumulado
+    primary_ids = {item.id for item in primary_items}
+    primary_titles = {item.id: item.title for item in primary_items}
+
+    # 2. Expansao de 1 salto pelo Grafo de Conhecimento (KnowledgeLink)
+    neighbor_entries = []
+    seen_neighbors = set()
+    for p_item in primary_items:
+        links = session.exec(
+            select(KnowledgeLink).where(
+                or_(KnowledgeLink.from_id == p_item.id, KnowledgeLink.to_id == p_item.id)
+            )
+        ).all()
+        for link in links:
+            other_id = link.to_id if link.from_id == p_item.id else link.from_id
+            if other_id in primary_ids or other_id in seen_neighbors:
+                continue
+            neighbor = session.get(KnowledgeItem, other_id)
+            if neighbor:
+                seen_neighbors.add(other_id)
+                neighbor_entries.append((neighbor, primary_titles[p_item.id], link.link_type))
+                if len(neighbor_entries) >= 5:
+                    break
+        if len(neighbor_entries) >= 5:
+            break
+
+    # 3. Montagem do contexto estruturado
+    partes = ["=== FONTES PRINCIPAIS (COFRE) ==="]
+    for item in primary_items:
+        texto = _get_item_text(item, backend_root)[:8000]
+        partes.append(f"[{item.item_type.upper()}: {item.title}]\n{texto}\n")
+
+    if neighbor_entries:
+        partes.append("=== CONTEXTO RELACIONADO (GRAFO DE CONHECIMENTO) ===")
+        for neighbor, via_title, link_type in neighbor_entries:
+            texto = _get_item_text(neighbor, backend_root)[:3000]
+            partes.append(
+                f"[{neighbor.item_type.upper()}: {neighbor.title}] (Conectado a '{via_title}' via {link_type})\n{texto}\n"
+            )
+
+    return "\n".join(partes)
 
 #  ROTAS DO CHAT 
 
@@ -110,16 +162,17 @@ def send_message(req: SendRequest, session: Session = Depends(get_session)):
     
     if contexto_text:
         pergunta_original = ai_messages[-1]["content"]
-        pacote_blindado = f"""DOCUMENTOS DE REFERÊNCIA OBRIGATÓRIA:
+        pacote_hibrido = f"""CONTEXTO DO COFRE PESSOAL DO USUÁRIO (OPCIONAL — USE SE FOR RELEVANTE):
 {contexto_text}
 ---
-INSTRUÇÃO ESTRITA:
-Responda à pergunta abaixo usando ÚNICA E EXCLUSIVAMENTE os documentos fornecidos acima. 
+INSTRUÇÕES:
+1. Se o contexto acima realmente ajudar a responder à pergunta, priorize essas informações e cite o título da fonte.
+2. Se o contexto acima NÃO tiver relação direta com a pergunta (ou for insuficiente), ignore o contexto e responda normalmente usando seu conhecimento geral de forma clara, didática e completa.
 
 PERGUNTA DO USUÁRIO:
 {pergunta_original}"""
         
-        ai_messages[-1]["content"] = pacote_blindado
+        ai_messages[-1]["content"] = pacote_hibrido
 
     provider = OllamaProvider(base_url=OLLAMA_BASE_URL, model=OLLAMA_MODEL)
     ai_content = provider.generate_chat_response(messages=ai_messages, system_prompt=SYSTEM_PROMPT)

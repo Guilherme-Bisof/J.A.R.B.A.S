@@ -125,3 +125,43 @@ def test_wikilinks_auto_sync_backlinks_and_manual_preservation(client):
     assert len(einstein_links) == 1
     assert einstein_links[0]["link_type"] == "reference"
     assert einstein_links[0]["to_id"] == other["id"]
+
+
+def test_vault_graph_and_chat_rag_1hop_expansion(client):
+    from routers.chat import buscar_contexto_avancado
+
+    a = client.post("/api/vault/", json={
+        "title": "Fissao Nuclear",
+        "content": "Divisao de nucleos pesados como Uranio-235.",
+        "item_type": "note",
+        "category": "fisica",
+        "tags": "energia, nuclear",
+    }).json()
+
+    b = client.post("/api/vault/", json={
+        "title": "Fusao Nuclear",
+        "content": "Uniao de Deuterio e Tritio no nucleo estelar.",
+        "item_type": "note",
+        "category": "fisica",
+        "tags": "energia, plasma",
+    }).json()
+
+    # Roda Mapear Cerebro -> cria link related
+    rel = client.post("/api/intelligence/relationships/global")
+    assert rel.status_code == 200
+    assert rel.json()["new_connections"] == 1
+
+    # Endpoint /api/vault/graph retorna 2 nos e 1 aresta com degree=1
+    graph = client.get("/api/vault/graph")
+    assert graph.status_code == 200
+    gdata = graph.json()
+    assert len(gdata["nodes"]) == 2
+    assert len(gdata["edges"]) == 1
+    assert all(n["degree"] == 1 for n in gdata["nodes"])
+
+    # RAG do Chat pergunta apenas sobre Fissao -> deve puxar Fusao via 1 salto no grafo!
+    with Session(database.engine) as s:
+        ctx = buscar_contexto_avancado(s, "Como funciona a fissao do uranio?")
+        assert "Fissao Nuclear" in ctx
+        assert "Fusao Nuclear" in ctx
+        assert "GRAFO DE CONHECIMENTO" in ctx

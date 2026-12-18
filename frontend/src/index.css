@@ -36,7 +36,10 @@ body {
 /* Fundo tatico fosco com dot-grid sutil (sem blur / sem glassmorphism) */
 .hud-grid {
   background-color: #06050a;
-  background-image: radial-gradient(rgba(168, 85, 247, 0.11) 1px, transparent 1px);
+  background-image: radial-gradient(
+    rgba(168, 85, 247, 0.11) 1px,
+    transparent 1px
+  );
   background-size: 24px 24px;
 }
 
@@ -45,7 +48,9 @@ body {
   position: relative;
   background-color: #0f0c1a;
   border: 1px solid #221b38;
-  transition: border-color 180ms ease, transform 180ms ease;
+  transition:
+    border-color 180ms ease,
+    transform 180ms ease;
 }
 
 .hud-panel::before,
@@ -55,7 +60,10 @@ body {
   width: 8px;
   height: 8px;
   pointer-events: none;
-  transition: border-color 180ms ease, width 180ms ease, height 180ms ease;
+  transition:
+    border-color 180ms ease,
+    width 180ms ease,
+    height 180ms ease;
 }
 
 .hud-panel::before {
@@ -100,20 +108,38 @@ body {
   animation: hud-enter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.stagger-1 { animation-delay: 40ms; }
-.stagger-2 { animation-delay: 80ms; }
-.stagger-3 { animation-delay: 120ms; }
-.stagger-4 { animation-delay: 160ms; }
-.stagger-5 { animation-delay: 200ms; }
+.stagger-1 {
+  animation-delay: 40ms;
+}
+.stagger-2 {
+  animation-delay: 80ms;
+}
+.stagger-3 {
+  animation-delay: 120ms;
+}
+.stagger-4 {
+  animation-delay: 160ms;
+}
+.stagger-5 {
+  animation-delay: 200ms;
+}
 
 @keyframes hud-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @keyframes hud-spin-rev {
-  from { transform: rotate(360deg); }
-  to { transform: rotate(0deg); }
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
 }
 
 .animate-hud-spin {
@@ -125,7 +151,8 @@ body {
 }
 
 @keyframes core-pulse {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 0.7;
     transform: scale(0.92);
   }
@@ -139,9 +166,10 @@ body {
   animation: core-pulse 2.4s ease-in-out infinite;
 }
 
-/* Waveform de processamento do J.A.R.B.A.S. */
+/* Waveform de processamento do .A.R.B.A.S. */
 @keyframes eq-bar {
-  0%, 100% {
+  0%,
+  100% {
     transform: scaleY(0.35);
     opacity: 0.45;
   }
@@ -151,15 +179,27 @@ body {
   }
 }
 
-.eq-1 { animation: eq-bar 0.9s ease-in-out infinite 0ms; }
-.eq-2 { animation: eq-bar 0.9s ease-in-out infinite 140ms; }
-.eq-3 { animation: eq-bar 0.9s ease-in-out infinite 280ms; }
-.eq-4 { animation: eq-bar 0.9s ease-in-out infinite 420ms; }
+.eq-1 {
+  animation: eq-bar 0.9s ease-in-out infinite 0ms;
+}
+.eq-2 {
+  animation: eq-bar 0.9s ease-in-out infinite 140ms;
+}
+.eq-3 {
+  animation: eq-bar 0.9s ease-in-out infinite 280ms;
+}
+.eq-4 {
+  animation: eq-bar 0.9s ease-in-out infinite 420ms;
+}
 
 /* Linha de varredura sutil para itens ativos */
 @keyframes hud-scan {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(220%); }
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
 }
 
 .hud-scan-line {

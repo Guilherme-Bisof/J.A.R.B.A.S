@@ -8,7 +8,7 @@ import {
   tagsAPI,
 } from "../api/client";
 import { useStore } from "../store/useStore";
-import type { Knowledge, KnowledgeLink, CategoryItem, TagItem } from "../types";
+import type { Knowledge, KnowledgeLink, CategoryItem, TagItem, GraphData } from "../types";
 import {
   Library,
   Plus,
@@ -32,11 +32,14 @@ import {
   Eye,
   ArrowUpRight,
   ArrowDownLeft,
+  LayoutGrid,
+  Network,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import MarkdownViewer from "../components/MarkdownViewer";
 import TaxonomyModal from "../components/TaxonomyModal";
+import KnowledgeGraph from "../components/KnowledgeGraph";
 
 type DraftKnowledge = Omit<Knowledge, "id" | "created_at" | "updated_at" | "snippet">;
 const EMPTY_DRAFT: DraftKnowledge = {
@@ -98,6 +101,8 @@ export default function KnowledgeView() {
   const [tagsList, setTagsList] = useState<TagItem[]>([]);
   const [showTaxonomy, setShowTaxonomy] = useState(false);
   const [allVaultItems, setAllVaultItems] = useState<Knowledge[]>([]);
+  const [viewMode, setViewMode] = useState<"grid" | "graph">("grid");
+  const [graphData, setGraphData] = useState<GraphData>({ nodes: [], edges: [] });
 
   // Estado do Visualizador e Links
   const [selectedItem, setSelectedItem] = useState<Knowledge | null>(null);
@@ -117,14 +122,16 @@ export default function KnowledgeView() {
 
   const loadTaxonomy = async () => {
     try {
-      const [cRes, tRes, allRes] = await Promise.all([
+      const [cRes, tRes, allRes, gRes] = await Promise.all([
         categoriesAPI.getAll(),
         tagsAPI.getAll(),
         vaultAPI.getAll(),
+        vaultAPI.getGraph(),
       ]);
       setCategories(cRes.data);
       setTagsList(tRes.data);
       setAllVaultItems(allRes.data);
+      setGraphData(gRes.data);
     } catch {
       // ignora erro silencioso
     }
@@ -664,6 +671,33 @@ export default function KnowledgeView() {
             <Library className="w-5 h-5 text-j-purpleBright" /> Knowledge Vault
           </h1>
           <div className="flex items-center gap-2">
+            {/* Alternar Lista / Grafo */}
+            <div className="flex items-center bg-j-card border border-j-border rounded-lg p-0.5">
+              <button
+                onClick={() => setViewMode("grid")}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-mono transition-colors ${
+                  viewMode === "grid"
+                    ? "bg-j-purple/20 text-j-purpleBright"
+                    : "text-j-muted hover:text-j-text"
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" /> Lista
+              </button>
+              <button
+                onClick={() => {
+                  setViewMode("graph");
+                  loadTaxonomy();
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-mono transition-colors ${
+                  viewMode === "graph"
+                    ? "bg-j-purple/20 text-j-purpleBright"
+                    : "text-j-muted hover:text-j-text"
+                }`}
+              >
+                <Network className="w-3.5 h-3.5" /> Grafo
+              </button>
+            </div>
+
             <button
               onClick={() => setShowTaxonomy(true)}
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-j-card hover:bg-j-hover text-j-text text-xs font-medium border border-j-border transition-all"
@@ -679,7 +713,7 @@ export default function KnowledgeView() {
                   alert(
                     `Mapeamento concluído! Novas conexões neurais descobertas: ${res.data.new_connections}`,
                   );
-                  await fetchFiltered();
+                  await Promise.all([fetchFiltered(), loadTaxonomy()]);
                 } catch {
                   alert("Erro ao mapear conexões.");
                 } finally {
@@ -840,7 +874,7 @@ export default function KnowledgeView() {
           <button
             onClick={save}
             disabled={saving}
-            className="flex items-center gap-2 bg-j-amber/10 hover:bg-j-amber/20 text-j-amber px-4 py-2 rounded-lg text-sm font-medium transition-all disabled:opacity-50"
+            className="flex items-center gap-2 bg-j-purple/20 hover:bg-j-purple/30 text-white border border-j-purple/50 px-4 py-2 rounded-lg text-sm font-medium transition-all disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
             {saving ? "Salvando..." : "Salvar"}
@@ -848,8 +882,18 @@ export default function KnowledgeView() {
         </div>
       )}
 
-      {/* Grid de Cards */}
-      {loading ? (
+      {/* Graph View ou Grid de Cards */}
+      {viewMode === "graph" ? (
+        <KnowledgeGraph
+          data={graphData}
+          onSelectNode={(nodeId) => {
+            const target =
+              allVaultItems.find((i) => i.id === nodeId) ||
+              store.knowledge.find((i) => i.id === nodeId);
+            if (target) openViewer(target);
+          }}
+        />
+      ) : loading ? (
         <p className="text-j-muted text-sm">Carregando cofre...</p>
       ) : store.knowledge.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">

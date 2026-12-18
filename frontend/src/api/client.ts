@@ -8,6 +8,7 @@ import type {
   Knowledge,
   CategoryItem,
   TagItem,
+  GraphData,
 } from "../types";
 
 const http = axios.create({
@@ -17,6 +18,7 @@ const http = axios.create({
 
 export const vaultAPI = {
   getAll: (params?: any) => http.get<any[]>("/vault/", { params }),
+  getGraph: () => http.get<GraphData>("/vault/graph"),
   search: (params: {
     q?: string;
     item_type?: string;
