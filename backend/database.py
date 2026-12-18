@@ -22,11 +22,15 @@ def create_db_and_tables() -> None:
     """
     SQLModel.metadata.create_all(engine)
 
-    # Migração leve idempotente para bancos já existentes (Sprint 1: fontes no chat)
+    # Migrações leves idempotentes para bancos já existentes
     with engine.begin() as conn:
-        cols = [row[1] for row in conn.execute(text("PRAGMA table_info(message)")).fetchall()]
-        if cols and "sources_json" not in cols:
+        msg_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(message)")).fetchall()]
+        if msg_cols and "sources_json" not in msg_cols:
             conn.execute(text("ALTER TABLE message ADD COLUMN sources_json TEXT DEFAULT '[]'"))
+
+        conv_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(conversation)")).fetchall()]
+        if conv_cols and "project_id" not in conv_cols:
+            conn.execute(text("ALTER TABLE conversation ADD COLUMN project_id TEXT"))
 
     from core.fts import init_fts
     init_fts(engine)

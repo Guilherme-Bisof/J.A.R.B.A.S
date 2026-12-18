@@ -1,6 +1,7 @@
 export interface Conversation {
   id: string;
   title: string;
+  project_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -51,6 +52,20 @@ export interface Project {
   status: string;
   created_at: string;
   updated_at?: string;
+}
+
+export interface ProjectWorkspace {
+  project: Project;
+  counts: {
+    total: number;
+    note: number;
+    memory: number;
+    document: number;
+    fact: number;
+    conversations: number;
+  };
+  items: Knowledge[];
+  conversations: Conversation[];
 }
 
 export interface Knowledge {

@@ -5,6 +5,7 @@ import type {
   Note,
   Memory,
   Project,
+  ProjectWorkspace,
   Knowledge,
   CategoryItem,
   TagItem,
@@ -73,10 +74,16 @@ export const intelligenceAPI = {
 };
 
 export const chatAPI = {
-  getConversations: () => http.get<Conversation[]>("/chat/conversations"),
+  getConversations: (project_id?: string) =>
+    http.get<Conversation[]>("/chat/conversations", {
+      params: project_id ? { project_id } : undefined,
+    }),
 
-  createConversation: (title = "New Conversation") =>
-    http.post<Conversation>("/chat/conversations", { title }),
+  createConversation: (title = "New Conversation", project_id?: string | null) =>
+    http.post<Conversation>("/chat/conversations", {
+      title,
+      project_id: project_id || null,
+    }),
 
   deleteConversation: (id: string) => http.delete(`/chat/conversations/${id}`),
 
@@ -137,6 +144,8 @@ export const memoryAPI = {
 
 export const projectsAPI = {
   getAll: () => http.get<Project[]>("/projects/"),
+  getWorkspace: (id: string) =>
+    http.get<ProjectWorkspace>(`/projects/${id}/workspace`),
 
   create: (data: { name: string; description?: string; status?: string }) =>
     http.post<Project>("/projects/", data),

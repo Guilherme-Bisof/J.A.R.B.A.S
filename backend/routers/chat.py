@@ -18,6 +18,7 @@ router = APIRouter()
 
 class ConversationCreate(BaseModel):
     title: str = "New Conversation"
+    project_id: Optional[str] = None
 
 class SendRequest(BaseModel):
     conversation_id: str
@@ -55,15 +56,26 @@ def _serialize_message(msg: Message) -> dict:
     }
 
 
-def buscar_contexto_com_fontes(session: Session, pergunta: str) -> Tuple[str, List[dict]]:
+def buscar_contexto_com_fontes(
+    session: Session,
+    pergunta: str,
+    project_id: Optional[str] = None,
+) -> Tuple[str, List[dict]]:
     """
     RAG local com FTS5 (BM25 + sem acentos) + expansao de 1 salto no grafo (KnowledgeLink).
+    Quando project_id e informado, isola a busca ao contexto daquele projeto.
     Retorna (contexto_text, sources_list).
     """
     backend_root = os.path.dirname(os.path.dirname(__file__))
 
     # 1. Busca primaria via SQLite FTS5 (top 5, ignorando stopwords genericas)
-    fts_matches = search_fts(session, query=pergunta, limit=5, filter_stopwords=True)
+    fts_matches = search_fts(
+        session,
+        query=pergunta,
+        project_id=project_id,
+        limit=5,
+        filter_stopwords=True,
+    )
     primary_items = [item for item, _snip in fts_matches]
 
     # Fallback por palavras-chave relevantes caso FTS5 nao retorne nada
@@ -75,7 +87,10 @@ def buscar_contexto_com_fontes(session: Session, pergunta: str) -> Tuple[str, Li
         ]
         if not palavras_chave:
             return "", []
-        for item in session.exec(select(KnowledgeItem)).all():
+        stmt = select(KnowledgeItem)
+        if project_id:
+            stmt = stmt.where(KnowledgeItem.project_id == project_id)
+        for item in session.exec(stmt).all():
             texto = _get_item_text(item, backend_root)
             if any(p in f"{item.title} {texto}".lower() for p in palavras_chave):
                 primary_items.append(item)
@@ -88,7 +103,7 @@ def buscar_contexto_com_fontes(session: Session, pergunta: str) -> Tuple[str, Li
     primary_ids = {item.id for item in primary_items}
     primary_titles = {item.id: item.title for item in primary_items}
 
-    # 2. Expansao de 1 salto pelo Grafo de Conhecimento (KnowledgeLink)
+    # 2. Expansao de 1 salto pelo Grafo de Conhecimento (respeitando isolamento de projeto)
     neighbor_entries = []
     seen_neighbors = set()
     for p_item in primary_items:
@@ -102,7 +117,7 @@ def buscar_contexto_com_fontes(session: Session, pergunta: str) -> Tuple[str, Li
             if other_id in primary_ids or other_id in seen_neighbors:
                 continue
             neighbor = session.get(KnowledgeItem, other_id)
-            if neighbor:
+            if neighbor and (not project_id or neighbor.project_id == project_id):
                 seen_neighbors.add(other_id)
                 neighbor_entries.append((neighbor, primary_titles[p_item.id], link.link_type))
                 if len(neighbor_entries) >= 5:
@@ -141,24 +156,29 @@ def buscar_contexto_com_fontes(session: Session, pergunta: str) -> Tuple[str, Li
     return "\n".join(partes), sources
 
 
-def buscar_contexto_avancado(session: Session, pergunta: str) -> str:
-    contexto, _sources = buscar_contexto_com_fontes(session, pergunta)
+def buscar_contexto_avancado(session: Session, pergunta: str, project_id: Optional[str] = None) -> str:
+    contexto, _sources = buscar_contexto_com_fontes(session, pergunta, project_id=project_id)
     return contexto
 
 #  ROTAS DO CHAT 
 
 @router.get("/conversations")
-def get_conversations(session: Session = Depends(get_session)):
-    return session.exec(select(Conversation).order_by(Conversation.updated_at.desc())).all()
+def get_conversations(project_id: Optional[str] = None, session: Session = Depends(get_session)):
+    stmt = select(Conversation)
+    if project_id:
+        stmt = stmt.where(Conversation.project_id == project_id)
+    return session.exec(stmt.order_by(Conversation.updated_at.desc())).all()
 
 @router.post("/conversations")
 def create_conversation(
     data: Optional[ConversationCreate] = Body(default=None),
     title: Optional[str] = None,
+    project_id: Optional[str] = None,
     session: Session = Depends(get_session),
 ):
     resolved_title = (data.title if data and data.title else None) or title or "New Conversation"
-    conv = Conversation(title=resolved_title)
+    resolved_project_id = (data.project_id if data and data.project_id is not None else None) or project_id
+    conv = Conversation(title=resolved_title, project_id=resolved_project_id)
     session.add(conv)
     session.commit()
     session.refresh(conv)
@@ -199,7 +219,9 @@ def send_message(req: SendRequest, session: Session = Depends(get_session)):
     history = session.exec(select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at.asc())).all()
     ai_messages = [{"role": msg.role, "content": msg.content} for msg in history]
 
-    contexto_text, sources = buscar_contexto_com_fontes(session, req.content)
+    contexto_text, sources = buscar_contexto_com_fontes(
+        session, req.content, project_id=conv.project_id
+    )
     
     if contexto_text:
         pergunta_original = ai_messages[-1]["content"]

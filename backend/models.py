@@ -78,6 +78,7 @@ class KnowledgeLink(SQLModel, table=True):
 class Conversation(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     title: str = "New Conversation"
+    project_id: Optional[str] = Field(default=None, foreign_key="project.id", index=True)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 

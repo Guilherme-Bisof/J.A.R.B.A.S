@@ -7,9 +7,10 @@ import {
   intelligenceAPI,
   categoriesAPI,
   tagsAPI,
+  projectsAPI,
 } from "../api/client";
 import { useStore } from "../store/useStore";
-import type { Knowledge, KnowledgeLink, CategoryItem, TagItem, GraphData } from "../types";
+import type { Knowledge, KnowledgeLink, CategoryItem, TagItem, GraphData, Project } from "../types";
 import {
   Library,
   Plus,
@@ -99,8 +100,10 @@ export default function KnowledgeView() {
   const [typeFilter, setTypeFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [tagFilter, setTagFilter] = useState("all");
+  const [projectFilter, setProjectFilter] = useState("all");
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [tagsList, setTagsList] = useState<TagItem[]>([]);
+  const [projectsList, setProjectsList] = useState<Project[]>([]);
   const [showTaxonomy, setShowTaxonomy] = useState(false);
   const [allVaultItems, setAllVaultItems] = useState<Knowledge[]>([]);
   const [viewMode, setViewMode] = useState<"grid" | "graph">("grid");
@@ -124,16 +127,18 @@ export default function KnowledgeView() {
 
   const loadTaxonomy = async () => {
     try {
-      const [cRes, tRes, allRes, gRes] = await Promise.all([
+      const [cRes, tRes, allRes, gRes, pRes] = await Promise.all([
         categoriesAPI.getAll(),
         tagsAPI.getAll(),
         vaultAPI.getAll(),
         vaultAPI.getGraph(),
+        projectsAPI.getAll(),
       ]);
       setCategories(cRes.data);
       setTagsList(tRes.data);
       setAllVaultItems(allRes.data);
       setGraphData(gRes.data);
+      setProjectsList(pRes.data);
     } catch {
       // ignora erro silencioso
     }
@@ -144,6 +149,7 @@ export default function KnowledgeView() {
     t = typeFilter,
     c = categoryFilter,
     tg = tagFilter,
+    pr = projectFilter,
   ) => {
     setLoading(true);
     try {
@@ -152,6 +158,7 @@ export default function KnowledgeView() {
         item_type: t !== "all" ? t : undefined,
         category: c !== "all" ? c : undefined,
         tag: tg !== "all" ? tg : undefined,
+        project_id: pr !== "all" ? pr : undefined,
       });
       store.setKnowledge(res.data);
     } finally {
@@ -179,10 +186,10 @@ export default function KnowledgeView() {
   // Debounce na busca FTS5 e filtros
   useEffect(() => {
     const timer = setTimeout(() => {
-      fetchFiltered(search, typeFilter, categoryFilter, tagFilter);
+      fetchFiltered(search, typeFilter, categoryFilter, tagFilter, projectFilter);
     }, 180);
     return () => clearTimeout(timer);
-  }, [search, typeFilter, categoryFilter, tagFilter]);
+  }, [search, typeFilter, categoryFilter, tagFilter, projectFilter]);
 
   // Funcoes de CRUD
   const openCreate = () => {
@@ -815,6 +822,19 @@ export default function KnowledgeView() {
                   </option>
                 ))}
               </select>
+
+              <select
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="bg-j-card border border-j-border rounded-lg px-2.5 py-1 text-xs text-j-text outline-none"
+              >
+                <option value="all">Todos Projetos</option>
+                {projectsList.map((p) => (
+                  <option key={p.id} value={p.id} className="bg-j-card">
+                    {p.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </div>
@@ -862,28 +882,42 @@ export default function KnowledgeView() {
               className="w-full bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text mb-2 outline-none focus:border-j-amber/30 transition-colors font-mono"
             />
           )}
-          <div className="grid grid-cols-3 gap-2 mb-3">
+          <div className="grid grid-cols-4 gap-2 mb-3">
             <input
               value={draft.tags}
               onChange={(e) => setDraft({ ...draft, tags: e.target.value })}
               placeholder="Tags (ex: python, react)"
-              className="bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text outline-none focus:border-j-amber/30 transition-colors"
+              className="bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text outline-none focus:border-j-purple/50 transition-colors"
             />
             <input
               value={draft.category}
               onChange={(e) => setDraft({ ...draft, category: e.target.value })}
               placeholder="Categoria"
-              className="bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text outline-none focus:border-j-amber/30 transition-colors"
+              className="bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text outline-none focus:border-j-purple/50 transition-colors"
             />
             <select
               value={draft.item_type}
               onChange={(e) => setDraft({ ...draft, item_type: e.target.value })}
-              className="bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text outline-none focus:border-j-amber/30 transition-colors"
+              className="bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text outline-none focus:border-j-purple/50 transition-colors"
             >
               <option value="note">Nota</option>
               <option value="memory">Memória</option>
               <option value="document">Documento</option>
               <option value="fact">Fato</option>
+            </select>
+            <select
+              value={draft.project_id || ""}
+              onChange={(e) =>
+                setDraft({ ...draft, project_id: e.target.value || null })
+              }
+              className="bg-j-hover border border-j-border rounded-lg px-3 py-2 text-sm text-j-text outline-none focus:border-j-purple/50 transition-colors"
+            >
+              <option value="">Sem Projeto (Geral)</option>
+              {projectsList.map((p) => (
+                <option key={p.id} value={p.id} className="bg-j-card">
+                  {p.name}
+                </option>
+              ))}
             </select>
           </div>
           <button

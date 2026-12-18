@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { chatAPI } from "../api/client";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { chatAPI, projectsAPI } from "../api/client";
 import { useStore } from "../store/useStore";
-import type { Message } from "../types";
+import type { Message, Project } from "../types";
 import {
   Plus,
   Send,
@@ -20,6 +20,7 @@ import {
   Network,
   Bell,
   X,
+  FolderGit2,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -28,12 +29,17 @@ import JarbasCore from "../components/JarbasCore";
 
 export default function Chat() {
   const store = useStore();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [input, setInput] = useState("");
   const [ttsOn, setTtsOn] = useState(false);
   const [listening, setListening] = useState(false);
   const [loadingConvs, setLoadingConvs] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [toast, setToast] = useState<{ convId: string; title: string } | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectScope, setProjectScope] = useState<string>(
+    () => searchParams.get("project") || "",
+  );
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<any>(null);
@@ -41,14 +47,32 @@ export default function Chat() {
   const isActiveTyping = Boolean(
     store.activeConvId && store.typingByConv[store.activeConvId],
   );
+  const activeConv = store.conversations.find((c) => c.id === store.activeConvId) || null;
+  const activeConvProject = activeConv?.project_id
+    ? projects.find((p) => p.id === activeConv.project_id) || null
+    : null;
 
-  // Carrega conversas ao montar
+  // Carrega projetos e sincroniza query param ?project=
   useEffect(() => {
-    chatAPI.getConversations().then((r) => {
+    projectsAPI.getAll().then((r) => setProjects(r.data)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const qp = searchParams.get("project");
+    if (qp) {
+      setProjectScope(qp);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams]);
+
+  // Carrega conversas ao montar ou ao trocar escopo de projeto
+  useEffect(() => {
+    setLoadingConvs(true);
+    chatAPI.getConversations(projectScope || undefined).then((r) => {
       store.setConversations(r.data);
       setLoadingConvs(false);
     });
-  }, []);
+  }, [projectScope]);
 
   // Carrega mensagens quando a conversa ativa muda (protegido contra race condition)
   useEffect(() => {
@@ -73,7 +97,7 @@ export default function Chat() {
   }, [store.messages, isActiveTyping]);
 
   const newConversation = async () => {
-    const r = await chatAPI.createConversation();
+    const r = await chatAPI.createConversation("New Conversation", projectScope || null);
     store.addConversation(r.data);
     store.setActiveConv(r.data.id);
     store.setMessages([]);
@@ -191,7 +215,7 @@ export default function Chat() {
     <div className="flex h-full">
       {/*  Barra lateral  */}
       <div className="w-56 flex-shrink-0 bg-j-surface border-r border-j-border flex flex-col">
-        <div className="p-3 border-b border-j-border">
+        <div className="p-3 space-y-2 border-b border-j-border">
           <button
             onClick={newConversation}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg
@@ -200,6 +224,22 @@ export default function Chat() {
           >
             <Plus className="w-4 h-4" /> New Chat
           </button>
+          <select
+            value={projectScope}
+            onChange={(e) => {
+              setProjectScope(e.target.value);
+              store.setActiveConv(null);
+            }}
+            className="w-full bg-j-card border border-j-border rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-j-text outline-none focus:border-j-purple/50"
+            title="Filtrar e isolar contexto do Chat por Projeto"
+          >
+            <option value="">ESCOPO // GERAL (COFRE)</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id} className="bg-j-card">
+                PROJETO // {p.name}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
@@ -307,6 +347,19 @@ export default function Chat() {
           </div>
         ) : (
           <>
+            {/* Banner de contexto isolado do Projeto */}
+            {activeConvProject && (
+              <div className="px-6 py-2 bg-j-surface border-b border-j-border flex items-center justify-between text-[11px] font-mono">
+                <span className="flex items-center gap-2 text-j-purpleBright">
+                  <FolderGit2 className="w-3.5 h-3.5" />
+                  CONTEXTO ISOLADO // PROJETO: {activeConvProject.name}
+                </span>
+                <span className="text-[10px] text-j-muted">
+                  RAG restrito aos itens deste projeto
+                </span>
+              </div>
+            )}
+
             {/* Mensagens */}
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
               {loadingMsgs ? (

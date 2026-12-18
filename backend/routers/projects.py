@@ -5,7 +5,8 @@ from pydantic import BaseModel
 from typing import Optional
 
 from database import get_session
-from models import Project
+from models import Project, KnowledgeItem, Conversation
+from routers.vault import _serialize
 
 router = APIRouter()
 
@@ -49,12 +50,62 @@ def update_project(project_id: str, data: ProjectUpdate, session: Session = Depe
     session.refresh(project)
     return project
 
-@router.delete("/{project_id}")
-def delete_project(project_id: str, session: Session = Depends(get_session)):
-    """Deleta o projeto do banco de dados."""
+@router.get("/{project_id}/workspace")
+def get_project_workspace(project_id: str, session: Session = Depends(get_session)):
+    """Retorna o ambiente completo de um projeto: metadados, contagens, itens e conversas vinculadas."""
     project = session.get(Project, project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+
+    items = session.exec(
+        select(KnowledgeItem)
+        .where(KnowledgeItem.project_id == project_id)
+        .order_by(KnowledgeItem.updated_at.desc())
+    ).all()
+
+    conversations = session.exec(
+        select(Conversation)
+        .where(Conversation.project_id == project_id)
+        .order_by(Conversation.updated_at.desc())
+    ).all()
+
+    counts = {
+        "total": len(items),
+        "note": sum(1 for i in items if i.item_type == "note"),
+        "memory": sum(1 for i in items if i.item_type == "memory"),
+        "document": sum(1 for i in items if i.item_type == "document"),
+        "fact": sum(1 for i in items if i.item_type == "fact"),
+        "conversations": len(conversations),
+    }
+
+    return {
+        "project": project,
+        "counts": counts,
+        "items": [_serialize(session, item) for item in items],
+        "conversations": conversations,
+    }
+
+@router.delete("/{project_id}")
+def delete_project(project_id: str, session: Session = Depends(get_session)):
+    """Deleta o projeto e desvincula itens/conversas associadas sem perder conhecimento."""
+    project = session.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+
+    linked_items = session.exec(
+        select(KnowledgeItem).where(KnowledgeItem.project_id == project_id)
+    ).all()
+    for item in linked_items:
+        item.project_id = None
+        session.add(item)
+
+    linked_convs = session.exec(
+        select(Conversation).where(Conversation.project_id == project_id)
+    ).all()
+    for conv in linked_convs:
+        conv.project_id = None
+        session.add(conv)
+
     session.delete(project)
     session.commit()
     return {"ok": True}
