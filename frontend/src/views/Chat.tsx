@@ -27,7 +27,9 @@ import {
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import MarkdownViewer from "../components/MarkdownViewer";
-import JarbasPresence, { type PresenceState } from "../components/JarbasPresence";
+import JarbasPresence, {
+  type PresenceState,
+} from "../components/JarbasPresence";
 
 /** Remove marcacoes Markdown para o narrador TTS falar texto limpo sem travar */
 function stripMarkdownForSpeech(md: string): string {
@@ -51,7 +53,9 @@ function pickBestPortugueseVoice(): SpeechSynthesisVoice | null {
   if (ptVoices.length === 0) return null;
 
   const preferred =
-    ptVoices.find((v) => /natural|neural|google|antonio|francisca/i.test(v.name)) ||
+    ptVoices.find((v) =>
+      /natural|neural|google|antonio|francisca/i.test(v.name),
+    ) ||
     ptVoices.find((v) => v.lang.toLowerCase() === "pt-br") ||
     ptVoices[0];
   return preferred || null;
@@ -78,11 +82,14 @@ export default function Chat() {
   const [ttsOn, setTtsOn] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [showPresenceHeader, setShowPresenceHeader] = useState(false);
   const [loadingConvs, setLoadingConvs] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
-  const [toast, setToast] = useState<{ convId: string; title: string } | null>(null);
+  const [toast, setToast] = useState<{ convId: string; title: string } | null>(
+    null,
+  );
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectScope, setProjectScope] = useState<string>(
     () => searchParams.get("project") || "",
@@ -90,6 +97,108 @@ export default function Chat() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<any>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioRafRef = useRef<number>(0);
+
+  /** Sintese de voz neural brasileira via backend (/api/voice/tts) + Web Audio AnalyserNode */
+  const speakResponse = async (rawMarkdown: string) => {
+    // Interrompe qualquer fala anterior
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current = null;
+    }
+    if (audioRafRef.current) {
+      cancelAnimationFrame(audioRafRef.current);
+      audioRafRef.current = 0;
+    }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    try {
+      const res = await fetch("/api/voice/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: rawMarkdown }),
+      });
+      if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audioElRef.current = audio;
+
+      // Conecta ao Web Audio AnalyserNode para animar o holograma em tempo real
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const src = ctx.createMediaElementSource(audio);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      analyser.connect(ctx.destination);
+      const dataArr = new Uint8Array(analyser.frequencyBinCount);
+
+      const pumpLevel = () => {
+        if (
+          !audioElRef.current ||
+          audioElRef.current.paused ||
+          audioElRef.current.ended
+        ) {
+          setAudioLevel(0);
+          return;
+        }
+        analyser.getByteFrequencyData(dataArr);
+        let sum = 0;
+        for (let i = 0; i < dataArr.length; i++) sum += dataArr[i];
+        const avg = sum / dataArr.length / 115;
+        setAudioLevel(Math.min(1, avg));
+        audioRafRef.current = requestAnimationFrame(pumpLevel);
+      };
+
+      audio.onplay = () => {
+        setSpeaking(true);
+        if (ctx.state === "suspended") ctx.resume();
+        audioRafRef.current = requestAnimationFrame(pumpLevel);
+      };
+      audio.onended = () => {
+        setSpeaking(false);
+        setAudioLevel(0);
+        URL.revokeObjectURL(url);
+        ctx.close().catch(() => {});
+      };
+      audio.onerror = () => {
+        setSpeaking(false);
+        setAudioLevel(0);
+        URL.revokeObjectURL(url);
+        ctx.close().catch(() => {});
+      };
+
+      await audio.play();
+      return;
+    } catch {
+      // Fallback offline para speechSynthesis do navegador
+      if ("speechSynthesis" in window) {
+        const cleanText = stripMarkdownForSpeech(rawMarkdown);
+        if (!cleanText) return;
+        const utt = new SpeechSynthesisUtterance(cleanText);
+        utt.lang = "pt-BR";
+        utt.rate = 1.02;
+        const voice = pickBestPortugueseVoice();
+        if (voice) utt.voice = voice;
+        utt.onstart = () => setSpeaking(true);
+        utt.onend = () => {
+          setSpeaking(false);
+          setAudioLevel(0);
+        };
+        utt.onerror = () => {
+          setSpeaking(false);
+          setAudioLevel(0);
+        };
+        window.speechSynthesis.speak(utt);
+      }
+    }
+  };
 
   const isActiveTyping = Boolean(
     store.activeConvId && store.typingByConv[store.activeConvId],
@@ -101,20 +210,25 @@ export default function Chat() {
       : speaking
         ? "speaking"
         : "idle";
-  const activeConv = store.conversations.find((c) => c.id === store.activeConvId) || null;
+  const activeConv =
+    store.conversations.find((c) => c.id === store.activeConvId) || null;
   const activeConvProject = activeConv?.project_id
     ? projects.find((p) => p.id === activeConv.project_id) || null
     : null;
 
   // Carrega projetos e sincroniza query param ?project=
   useEffect(() => {
-    projectsAPI.getAll().then((r) => setProjects(r.data)).catch(() => {});
+    projectsAPI
+      .getAll()
+      .then((r) => setProjects(r.data))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
     const qp = searchParams.get("project");
     if (qp) {
       setProjectScope(qp);
+      store.setActiveConv(null);
       setSearchParams({}, { replace: true });
     }
   }, [searchParams]);
@@ -124,6 +238,11 @@ export default function Chat() {
     setLoadingConvs(true);
     chatAPI.getConversations(projectScope || undefined).then((r) => {
       store.setConversations(r.data);
+      // Garante que a conversa ativa pertence ao escopo atual
+      const curActive = useStore.getState().activeConvId;
+      if (curActive && !r.data.some((c) => c.id === curActive)) {
+        store.setActiveConv(null);
+      }
       setLoadingConvs(false);
     });
   }, [projectScope]);
@@ -151,7 +270,10 @@ export default function Chat() {
   }, [store.messages, isActiveTyping]);
 
   const newConversation = async () => {
-    const r = await chatAPI.createConversation("New Conversation", projectScope || null);
+    const r = await chatAPI.createConversation(
+      "New Conversation",
+      projectScope || null,
+    );
     store.addConversation(r.data);
     store.setActiveConv(r.data.id);
     store.setMessages([]);
@@ -244,7 +366,9 @@ export default function Chat() {
               }
             }
           } else if (evt.type === "done" && evt.assistant_message) {
-            const targetConv = cur.conversations.find((c) => c.id === targetConvId);
+            const targetConv = cur.conversations.find(
+              (c) => c.id === targetConvId,
+            );
             const resolvedTitle =
               evt.title ||
               (targetConv && targetConv.title !== "New Conversation"
@@ -270,22 +394,9 @@ export default function Chat() {
               setToast({ convId: targetConvId, title: resolvedTitle });
             }
 
-            // TTS limpo com selecao da melhor voz pt-BR
-            if (ttsOn && cur.activeConvId === targetConvId && "speechSynthesis" in window) {
-              const cleanText = stripMarkdownForSpeech(evt.assistant_message.content);
-              if (cleanText) {
-                window.speechSynthesis.cancel();
-                const utt = new SpeechSynthesisUtterance(cleanText);
-                utt.lang = "pt-BR";
-                utt.rate = 1.02;
-                utt.pitch = 0.96;
-                const voice = pickBestPortugueseVoice();
-                if (voice) utt.voice = voice;
-                utt.onstart = () => setSpeaking(true);
-                utt.onend = () => setSpeaking(false);
-                utt.onerror = () => setSpeaking(false);
-                window.speechSynthesis.speak(utt);
-              }
+            // Voz neural brasileira + sincronizacao audioLevel com o holograma
+            if (ttsOn && cur.activeConvId === targetConvId) {
+              speakResponse(evt.assistant_message.content);
             }
           }
         }
@@ -348,8 +459,7 @@ export default function Chat() {
         setListening(false);
         const code = e?.error || "unknown";
         setVoiceError(
-          VOICE_ERROR_MSG[code] ||
-            `Erro no reconhecimento de voz (${code}).`,
+          VOICE_ERROR_MSG[code] || `Erro no reconhecimento de voz (${code}).`,
         );
       };
       rec.start();
@@ -357,7 +467,9 @@ export default function Chat() {
       setListening(true);
     } catch (err: any) {
       setListening(false);
-      setVoiceError(`Não foi possível iniciar o microfone: ${err?.message || "erro desconhecido"}`);
+      setVoiceError(
+        `Não foi possível iniciar o microfone: ${err?.message || "erro desconhecido"}`,
+      );
     }
   };
 
@@ -475,13 +587,14 @@ export default function Chat() {
         )}
         {!store.activeConvId ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center p-6 animate-hud-enter overflow-y-auto">
-            <JarbasPresence state={presenceState} />
+            <JarbasPresence state={presenceState} audioLevel={audioLevel} />
             <div className="mt-1">
               <h2 className="text-xl font-bold text-white mb-1">
                 J.A.R.B.A.S. Pronto
               </h2>
               <p className="text-j-muted text-xs max-w-md">
-                Inicie uma conversa para consultar o Cofre local, isolar contexto de um projeto ou analisar documentos.
+                Inicie uma conversa para consultar o Cofre local, isolar
+                contexto de um projeto ou analisar documentos.
               </p>
             </div>
             <button
@@ -506,22 +619,40 @@ export default function Chat() {
                   ESCOPO // COFRE GERAL + GRAFO
                 </span>
               )}
-              <button
-                onClick={() => setShowPresenceHeader(!showPresenceHeader)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10px] transition-colors ${
-                  showPresenceHeader
-                    ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
-                    : "bg-j-card text-j-muted border-j-border hover:text-j-text"
-                }`}
-              >
-                <Eye className="w-3 h-3" />
-                {showPresenceHeader ? "Ocultar Presença" : "Modo Presença"}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setShowPresenceHeader(true);
+                    speakResponse(
+                      "Sistemas operacionais online, senhor. Núcleo neural local, busca híbrida e síntese de voz estão prontos para o seu comando.",
+                    );
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10px] bg-j-card text-j-purpleBright border-j-purple/40 hover:bg-j-purple/20 transition-colors"
+                  title="Testar voz neural local (Piper) + movimento labial 3D"
+                >
+                  <Volume2 className="w-3 h-3" /> Testar Voz
+                </button>
+                <button
+                  onClick={() => setShowPresenceHeader(!showPresenceHeader)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10px] transition-colors ${
+                    showPresenceHeader
+                      ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
+                      : "bg-j-card text-j-muted border-j-border hover:text-j-text"
+                  }`}
+                >
+                  <Eye className="w-3 h-3" />
+                  {showPresenceHeader ? "Ocultar Presença" : "Modo Presença"}
+                </button>
+              </div>
             </div>
 
             {showPresenceHeader && (
               <div className="bg-j-bg border-b border-j-border py-2 flex justify-center animate-hud-enter">
-                <JarbasPresence compact state={presenceState} />
+                <JarbasPresence
+                  compact
+                  state={presenceState}
+                  audioLevel={audioLevel}
+                />
               </div>
             )}
 
@@ -709,7 +840,11 @@ function Bubble({ msg }: { msg: Message }) {
                     <button
                       key={`${src.id}-${src.via}`}
                       type="button"
-                      onClick={() => navigate(`/knowledge?item=${encodeURIComponent(src.id)}`)}
+                      onClick={() =>
+                        navigate(
+                          `/knowledge?item=${encodeURIComponent(src.id)}`,
+                        )
+                      }
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${
                         src.via === "graph"
                           ? "bg-j-surface text-j-muted border-j-border hover:border-j-purple/50 hover:text-j-purpleBright"
@@ -725,7 +860,9 @@ function Bubble({ msg }: { msg: Message }) {
                               : `Match direto no Cofre (${src.item_type}) — clique para abrir`
                       }
                     >
-                      {src.via === "graph" && <Network className="w-2.5 h-2.5" />}
+                      {src.via === "graph" && (
+                        <Network className="w-2.5 h-2.5" />
+                      )}
                       <span>
                         {src.title}
                         {src.page_number ? ` · Pág. ${src.page_number}` : ""}
@@ -743,7 +880,10 @@ function Bubble({ msg }: { msg: Message }) {
           )}
         </div>
         <span className="text-[10px] text-j-dim px-1">
-          {formatDistanceToNow(new Date(msg.created_at), { addSuffix: true, locale: ptBR })}
+          {formatDistanceToNow(new Date(msg.created_at), {
+            addSuffix: true,
+            locale: ptBR,
+          })}
         </span>
       </div>
     </div>

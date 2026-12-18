@@ -28,7 +28,7 @@ def hybrid_retrieve(
     session: Session,
     pergunta: str,
     project_id: Optional[str] = None,
-    top_k: int = 5,
+    top_k: int = 3,
 ) -> Tuple[str, List[dict]]:
     """
     RAG 2.0 Hibrido (Sprint 4):
@@ -49,13 +49,18 @@ def hybrid_retrieve(
     )
     fts_items = [item for item, _snip in fts_matches]
 
-    # 2. Busca Semantica (Embeddings locais)
-    sem_matches = semantic_search(
+    # 2. Busca Semantica (Embeddings locais com corte relativo ao melhor score)
+    raw_sem = semantic_search(
         session,
         query=pergunta,
         project_id=project_id,
         limit=top_k * 2,
     )
+    if raw_sem:
+        best_cos = raw_sem[0][1]
+        sem_matches = [m for m in raw_sem if m[1] >= max(0.66, best_cos - 0.08)]
+    else:
+        sem_matches = []
 
     # 3. Fusao RRF (k=60)
     rrf_scores: Dict[str, float] = {}
@@ -108,7 +113,8 @@ def hybrid_retrieve(
     primary_ids = set(sorted_ids)
     primary_titles = {item.id: item.title for item in primary_items}
 
-    # 4. Expansao de 1 salto no Grafo de Conhecimento (respeitando isolamento de projeto)
+    # 4. Expansao de 1 salto no Grafo de Conhecimento (max 2 vizinhos, respeitando projeto)
+    max_neighbors = 2
     neighbor_entries = []
     seen_neighbors = set()
     for p_item in primary_items:
@@ -125,9 +131,9 @@ def hybrid_retrieve(
             if neighbor and (not project_id or neighbor.project_id == project_id):
                 seen_neighbors.add(other_id)
                 neighbor_entries.append((neighbor, primary_titles[p_item.id], link.link_type))
-                if len(neighbor_entries) >= top_k:
+                if len(neighbor_entries) >= max_neighbors:
                     break
-        if len(neighbor_entries) >= top_k:
+        if len(neighbor_entries) >= max_neighbors:
             break
 
     # 5. Montagem do contexto + fontes estruturadas

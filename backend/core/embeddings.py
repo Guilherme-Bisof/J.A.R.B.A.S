@@ -114,8 +114,8 @@ def semantic_search(
     session: Session,
     query: str,
     project_id: Optional[str] = None,
-    limit: int = 8,
-    min_score: float = 0.45,
+    limit: int = 5,
+    min_score: float = 0.66,
     model: str = OLLAMA_EMBED_MODEL,
 ) -> List[Tuple[KnowledgeItem, float, Optional[str], Optional[int]]]:
     """

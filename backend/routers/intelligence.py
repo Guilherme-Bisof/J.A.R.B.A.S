@@ -1,10 +1,12 @@
+import json
+import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select
 from pydantic import BaseModel
-from typing import List
+from typing import Dict, List
 
 from database import get_session
-from models import KnowledgeItem, KnowledgeLink, KnowledgeTagLink
+from models import Category, KnowledgeEmbedding, KnowledgeItem, KnowledgeLink, KnowledgeTagLink
 from routers.vault import _sync_category, _sync_tags, _serialize
 from core.ollama import process_knowledge_with_ollama, analyze_knowledge_with_ollama
 from core.fts import upsert_fts_item
@@ -102,47 +104,103 @@ async def analyze_item(item_id: str, req: AnalyzeRequest, session: Session = Dep
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-def _run_global_relationships(session: Session) -> int:
+def _run_global_relationships(session: Session, reset_related: bool = True) -> int:
+    """
+    Motor de Relacionamento Inteligente:
+    - Limpa links 'related' antigos antes de recalcular (sem tocar em wikilink/reference/child/parent).
+    - NUNCA conecta itens apenas por estarem na categoria padrao 'general'.
+    - Conecta apenas quando ha:
+        (a) alta similaridade semantica real via embeddings (cosine >= 0.72), OU
+        (b) >= 2 tags especificas compartilhadas, OU
+        (c) mesma categoria especifica (!= 'general') E >= 1 tag compartilhada.
+    """
     items = session.exec(select(KnowledgeItem)).all()
     tag_links = session.exec(select(KnowledgeTagLink)).all()
+
+    if reset_related:
+        old_related = session.exec(
+            select(KnowledgeLink).where(KnowledgeLink.link_type == "related")
+        ).all()
+        for old in old_related:
+            session.delete(old)
+        session.commit()
+
     existing_links = session.exec(select(KnowledgeLink)).all()
-    
+
+    # Identificar id da categoria padrao 'general' (nunca usar como criterio de conexao)
+    general_cat = session.exec(select(Category).where(Category.name == "general")).first()
+    general_cat_id = general_cat.id if general_cat else None
+
     # Mapa de item_id -> set de tag_ids
     item_tags = {item.id: set() for item in items}
     for tl in tag_links:
         if tl.knowledge_id in item_tags:
             item_tags[tl.knowledge_id].add(tl.tag_id)
-            
-    # Conjunto de links existentes para busca rápida
+
+    # Mapa de item_id -> vetor normalizado medio (se houver embeddings)
+    emb_rows = session.exec(select(KnowledgeEmbedding)).all()
+    raw_vecs: Dict[str, List[np.ndarray]] = {}
+    for row in emb_rows:
+        try:
+            v = np.asarray(json.loads(row.vector_json), dtype=np.float32)
+            n = float(np.linalg.norm(v))
+            if n > 0.0:
+                raw_vecs.setdefault(row.knowledge_id, []).append(v / n)
+        except Exception:
+            continue
+
+    item_vecs: Dict[str, np.ndarray] = {}
+    for iid, vecs in raw_vecs.items():
+        mean_v = np.mean(vecs, axis=0)
+        n = float(np.linalg.norm(mean_v))
+        if n > 0.0:
+            item_vecs[iid] = mean_v / n
+
+    # Conjunto de links existentes para busca rapida
     linked_pairs = set()
     for link in existing_links:
         pair = tuple(sorted([link.from_id, link.to_id]))
         linked_pairs.add(pair)
-        
+
     new_links_count = 0
-    
-    # Comparar todos com todos na RAM
+
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
             item_a = items[i]
             item_b = items[j]
-            
+
             pair = tuple(sorted([item_a.id, item_b.id]))
             if pair in linked_pairs:
                 continue
-                
+
             tags_a = item_tags.get(item_a.id, set())
             tags_b = item_tags.get(item_b.id, set())
-            
             shared_tags = len(tags_a.intersection(tags_b))
-            same_category = (item_a.category_id == item_b.category_id) and (item_a.category_id is not None)
-            
-            if shared_tags > 0 or same_category:
+
+            same_specific_category = (
+                item_a.category_id is not None
+                and item_a.category_id == item_b.category_id
+                and item_a.category_id != general_cat_id
+            )
+
+            sem_score = 0.0
+            vec_a = item_vecs.get(item_a.id)
+            vec_b = item_vecs.get(item_b.id)
+            if vec_a is not None and vec_b is not None and vec_a.shape == vec_b.shape:
+                sem_score = float(np.dot(vec_a, vec_b))
+
+            is_related = (
+                sem_score >= 0.72
+                or shared_tags >= 2
+                or (same_specific_category and shared_tags >= 1)
+            )
+
+            if is_related:
                 new_link = KnowledgeLink(from_id=item_a.id, to_id=item_b.id, link_type="related")
                 session.add(new_link)
                 linked_pairs.add(pair)
                 new_links_count += 1
-                
+
     session.commit()
     return new_links_count
 
