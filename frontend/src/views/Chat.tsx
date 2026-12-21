@@ -719,7 +719,7 @@ export default function Chat() {
   return (
     <div className="flex h-full">
       {/*  Barra lateral  */}
-      <div className="w-56 flex-shrink-0 bg-j-surface border-r border-j-border flex flex-col">
+      <div className="hidden md:flex w-56 flex-shrink-0 bg-j-surface border-r border-j-border flex-col">
         <div className="p-3 space-y-2 border-b border-j-border">
           <button
             onClick={newConversation}

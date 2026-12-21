@@ -119,7 +119,7 @@ class JarbasTrayApp:
             return
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.backend_proc = subprocess.Popen(
-            [UVICORN_EXE, "main:app", "--host", "127.0.0.1", "--port", "8000"],
+            [UVICORN_EXE, "main:app", "--host", "0.0.0.0", "--port", "8000"],
             cwd=BACKEND_DIR,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

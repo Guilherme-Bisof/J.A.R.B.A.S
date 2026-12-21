@@ -1,11 +1,14 @@
 import os
+import secrets
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlmodel import Session
+import database
 from database import create_db_and_tables
-from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice, learning, desktop, code_intel, automation
+from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice, learning, desktop, code_intel, automation, mobile
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -30,6 +33,37 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def mobile_remote_auth_middleware(request: Request, call_next):
+    """
+    Protege acessos externos (celular via Wi-Fi/Tailscale) nas rotas /api/*
+    exigindo X-Jarbas-Token, mantendo 127.0.0.1 / localhost livres no PC principal.
+    """
+    path = request.url.path
+    client_host = request.client.host if request.client else "127.0.0.1"
+    is_local = client_host in ("127.0.0.1", "::1", "localhost", "testclient")
+
+    if (
+        not is_local
+        and path.startswith("/api/")
+        and path not in ("/api/health", "/api/mobile/verify")
+    ):
+        provided = (
+            request.headers.get("X-Jarbas-Token")
+            or request.query_params.get("token")
+            or ""
+        ).strip()
+        with Session(database.engine) as s:
+            expected = mobile.get_or_create_mobile_token(s)
+        if not provided or not secrets.compare_digest(provided, expected):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Acesso remoto requer X-Jarbas-Token válido."},
+            )
+
+    return await call_next(request)
+
 # Registrando cada Roteador na API
 app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])
 app.include_router(vault.router, prefix="/api/vault", tags=["Vault"])
@@ -44,6 +78,7 @@ app.include_router(learning.router, prefix="/api/learning", tags=["Learning"])
 app.include_router(desktop.router, prefix="/api/desktop", tags=["Desktop"])
 app.include_router(code_intel.router, prefix="/api/code", tags=["Code Intelligence"])
 app.include_router(automation.router, prefix="/api/automation", tags=["Automation"])
+app.include_router(mobile.router, prefix="/api/mobile", tags=["Mobile"])
 
 
 @app.get("/api/health")

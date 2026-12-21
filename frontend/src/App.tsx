@@ -12,6 +12,7 @@ import {
   Inbox as InboxIcon,
   Monitor,
   Cpu,
+  Smartphone,
 } from "lucide-react";
 import Dashboard from "./views/Dashboard";
 import Chat from "./views/Chat";
@@ -22,6 +23,7 @@ import Knowledge from "./views/Knowledge";
 import InboxView from "./views/Inbox";
 import DesktopView from "./views/Desktop";
 import AutomationView from "./views/Automation";
+import MobileView from "./views/Mobile";
 import JarbasCore from "./components/JarbasCore";
 import { learningAPI } from "./api/client";
 
@@ -35,6 +37,15 @@ const NAV = [
   { to: "/inbox", code: "07", label: "Inbox", sys: "LEARNING_INBOX", icon: InboxIcon, end: false },
   { to: "/desktop", code: "08", label: "Desktop", sys: "DESKTOP_SECURITY", icon: Monitor, end: false },
   { to: "/automation", code: "09", label: "Automation", sys: "IOT_AUTOMATION", icon: Cpu, end: false },
+  { to: "/mobile", code: "10", label: "Mobile", sys: "MOBILE_PWA", icon: Smartphone, end: false },
+];
+
+const MOBILE_BOTTOM_NAV = [
+  { to: "/chat", label: "Chat", icon: MessageSquare },
+  { to: "/knowledge", label: "Cofre", icon: Library },
+  { to: "/automation", label: "Auto", icon: Cpu },
+  { to: "/desktop", label: "PC", icon: Monitor },
+  { to: "/mobile", label: "Mobile", icon: Smartphone },
 ];
 
 export default function App() {
@@ -51,6 +62,20 @@ export default function App() {
     }, 1000);
     return () => clearInterval(id);
   }, []);
+
+  // Captura ?pair_token=... ao abrir o link de pareamento no celular
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const pairToken = params.get("pair_token");
+    if (pairToken) {
+      try {
+        localStorage.setItem("jarbas_pair_token", pairToken);
+      } catch {}
+      params.delete("pair_token");
+      const cleanUrl = `${location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+  }, [location.search]);
 
   useEffect(() => {
     const refreshInboxCount = () => {
@@ -70,9 +95,9 @@ export default function App() {
 
   return (
     <div className="flex h-screen bg-j-bg text-j-text overflow-hidden">
-      {/* Sidebar HUD solida */}
+      {/* Sidebar HUD solida (oculta em telas mobile < md) */}
       <aside
-        className={`flex flex-col bg-j-surface border-r border-j-border flex-shrink-0
+        className={`hidden md:flex flex-col bg-j-surface border-r border-j-border flex-shrink-0
                     transition-[width] duration-200 ${collapsed ? "w-16" : "w-56"}`}
       >
         {/* Logo + Core Animado */}
@@ -197,8 +222,27 @@ export default function App() {
             <Route path="/inbox" element={<InboxView />} />
             <Route path="/desktop" element={<DesktopView />} />
             <Route path="/automation" element={<AutomationView />} />
+            <Route path="/mobile" element={<MobileView />} />
           </Routes>
         </main>
+
+        {/* Bottom Navigation para celular (< md) */}
+        <nav className="md:hidden h-14 flex-shrink-0 bg-j-surface border-t border-j-border grid grid-cols-5">
+          {MOBILE_BOTTOM_NAV.map(({ to, label, icon: Icon }) => (
+            <NavLink
+              key={to}
+              to={to}
+              className={({ isActive }) =>
+                `flex flex-col items-center justify-center gap-0.5 text-[10px] font-mono transition-colors ${
+                  isActive ? "text-j-purpleBright" : "text-j-muted"
+                }`
+              }
+            >
+              <Icon className="w-4 h-4" />
+              <span>{label}</span>
+            </NavLink>
+          ))}
+        </nav>
       </div>
     </div>
   );

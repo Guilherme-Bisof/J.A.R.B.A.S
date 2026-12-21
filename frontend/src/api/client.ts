@@ -20,6 +20,17 @@ const http = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
+// Injeta automaticamente X-Jarbas-Token salvo no dispositivo mobile (PWA)
+http.interceptors.request.use((config) => {
+  try {
+    const token = localStorage.getItem("jarbas_pair_token");
+    if (token) {
+      config.headers["X-Jarbas-Token"] = token;
+    }
+  } catch {}
+  return config;
+});
+
 export const vaultAPI = {
   getAll: (params?: any) => http.get<any[]>("/vault/", { params }),
   getGraph: () => http.get<GraphData>("/vault/graph"),
@@ -167,6 +178,13 @@ export const automationAPI = {
   }) => http.post("/automation/routines", data),
   deleteRoutine: (id: string) => http.delete(`/automation/routines/${id}`),
   runRoutine: (id: string) => http.post(`/automation/routines/${id}/run`),
+};
+
+export const mobileAPI = {
+  getPairing: () => http.get<any>("/mobile/pairing"),
+  rotateToken: () => http.post<{ token: string; pairing_url: string }>("/mobile/pairing/rotate-token"),
+  verifyToken: (token: string) => http.post<{ authenticated: boolean }>("/mobile/verify", { token }),
+  getSyncBundle: () => http.get<any>("/mobile/sync-bundle"),
 };
 
 export const chatAPI = {
