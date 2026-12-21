@@ -143,6 +143,32 @@ export const codeAPI = {
     ),
 };
 
+export const automationAPI = {
+  listDevices: () => http.get<any[]>("/automation/devices"),
+  createDevice: (data: {
+    name: string;
+    device_type: string;
+    protocol: string;
+    address: string;
+    room: string;
+    risk_level?: number;
+  }) => http.post("/automation/devices", data),
+  deleteDevice: (id: string) => http.delete(`/automation/devices/${id}`),
+  commandDevice: (id: string, action: string, payload = "") =>
+    http.post(`/automation/devices/${id}/command`, { action, payload }),
+  sendWol: (mac: string, broadcast = "255.255.255.255") =>
+    http.post("/automation/wol", { mac, broadcast }),
+  listRoutines: () => http.get<any[]>("/automation/routines"),
+  createRoutine: (data: {
+    name: string;
+    description?: string;
+    trigger_time?: string | null;
+    steps: { device_id: string; action: string; payload?: string }[];
+  }) => http.post("/automation/routines", data),
+  deleteRoutine: (id: string) => http.delete(`/automation/routines/${id}`),
+  runRoutine: (id: string) => http.post(`/automation/routines/${id}/run`),
+};
+
 export const chatAPI = {
   getConversations: (project_id?: string) =>
     http.get<Conversation[]>("/chat/conversations", {

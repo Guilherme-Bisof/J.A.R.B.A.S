@@ -16,9 +16,9 @@ env/
 .venv/
 .env.local
 
-# ─── Modelos Locais de Voz e Binários Pesados ───
-backend/data/voices/
-backend/data/uploads/
+# ─── Dados Pessoais, Documentos do Cofre, Capturas e Modelos Locais ───
+backend/vault/documents/
+backend/data/
 backend/bin/
 *.onnx
 *.onnx.json

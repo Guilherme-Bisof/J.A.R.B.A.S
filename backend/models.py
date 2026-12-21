@@ -165,3 +165,29 @@ class AuditLog(SQLModel, table=True):
     status: str = Field(index=True)  # allowed | blocked | error
     details: str = ""
     created_at: datetime = Field(default_factory=utc_now)
+
+
+#  Automation Engine & IoT (Sprint 9)
+class IoTDevice(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str = Field(index=True)
+    device_type: str = "esp32"  # pc_wol, light, plug, led, sensor, esp32, relay
+    protocol: str = "http"  # wol, http, mqtt
+    address: str  # MAC (wol), URL (http) ou host:port/topic (mqtt)
+    room: str = "escritorio"
+    state: str = "off"  # on, off, unknown
+    risk_level: int = 2
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class AutomationRoutine(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str = Field(index=True)
+    description: str = ""
+    trigger_time: Optional[str] = None  # ex: "22:30"
+    steps_json: str = "[]"
+    enabled: bool = True
+    last_run_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)

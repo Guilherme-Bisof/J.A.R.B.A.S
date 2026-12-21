@@ -11,6 +11,7 @@ import {
   Library,
   Inbox as InboxIcon,
   Monitor,
+  Cpu,
 } from "lucide-react";
 import Dashboard from "./views/Dashboard";
 import Chat from "./views/Chat";
@@ -20,6 +21,7 @@ import Projects from "./views/Projects";
 import Knowledge from "./views/Knowledge";
 import InboxView from "./views/Inbox";
 import DesktopView from "./views/Desktop";
+import AutomationView from "./views/Automation";
 import JarbasCore from "./components/JarbasCore";
 import { learningAPI } from "./api/client";
 
@@ -32,6 +34,7 @@ const NAV = [
   { to: "/projects", code: "06", label: "Projects", sys: "PROJECT_HUB", icon: FolderGit2, end: false },
   { to: "/inbox", code: "07", label: "Inbox", sys: "LEARNING_INBOX", icon: InboxIcon, end: false },
   { to: "/desktop", code: "08", label: "Desktop", sys: "DESKTOP_SECURITY", icon: Monitor, end: false },
+  { to: "/automation", code: "09", label: "Automation", sys: "IOT_AUTOMATION", icon: Cpu, end: false },
 ];
 
 export default function App() {
@@ -193,6 +196,7 @@ export default function App() {
             <Route path="/knowledge" element={<Knowledge />} />
             <Route path="/inbox" element={<InboxView />} />
             <Route path="/desktop" element={<DesktopView />} />
+            <Route path="/automation" element={<AutomationView />} />
           </Routes>
         </main>
       </div>
