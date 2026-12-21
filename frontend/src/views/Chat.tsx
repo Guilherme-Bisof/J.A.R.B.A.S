@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { chatAPI, projectsAPI } from "../api/client";
+import { chatAPI, learningAPI, projectsAPI } from "../api/client";
 import { useStore } from "../store/useStore";
 import type { Message, Project } from "../types";
 import {
@@ -23,6 +23,9 @@ import {
   FolderGit2,
   Eye,
   AlertTriangle,
+  Sparkles,
+  Radio,
+  Square,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -77,13 +80,22 @@ const VOICE_ERROR_MSG: Record<string, string> = {
 
 export default function Chat() {
   const store = useStore();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [learningBusy, setLearningBusy] = useState(false);
+  const [learnNotice, setLearnNotice] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [ttsOn, setTtsOn] = useState(false);
-  const [selectedVoice, setSelectedVoice] = useState<string>("jarbas");
+  const [selectedVoice, setSelectedVoice] = useState<string>("jarbas_br");
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [continuousVoice, setContinuousVoice] = useState(false);
+  const [wakeWordOnly, setWakeWordOnly] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [livePrompt, setLivePrompt] = useState("");
+  const [liveReply, setLiveReply] = useState("");
+  const [stageThinking, setStageThinking] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [showPresenceHeader, setShowPresenceHeader] = useState(false);
   const [loadingConvs, setLoadingConvs] = useState(true);
@@ -97,13 +109,24 @@ export default function Chat() {
   );
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const recRef = useRef<any>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const vadRafRef = useRef<number>(0);
+  const continuousRef = useRef<boolean>(false);
+  const wakeWordRef = useRef<boolean>(false);
+  const voiceConvIdRef = useRef<string | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioRafRef = useRef<number>(0);
 
-  /** Sintese de voz neural brasileira via backend (/api/voice/tts) + Web Audio AnalyserNode */
-  const speakResponse = async (rawMarkdown: string, voiceOverride?: string) => {
-    // Interrompe qualquer fala anterior
+  useEffect(() => {
+    continuousRef.current = continuousVoice;
+  }, [continuousVoice]);
+
+  useEffect(() => {
+    wakeWordRef.current = wakeWordOnly;
+  }, [wakeWordOnly]);
+
+  const stopSpeaking = () => {
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current = null;
@@ -115,6 +138,13 @@ export default function Chat() {
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
+    setSpeaking(false);
+    setAudioLevel(0);
+  };
+
+  /** Sintese de voz neural brasileira via backend (/api/voice/tts) + Web Audio AnalyserNode */
+  const speakResponse = async (rawMarkdown: string, voiceOverride?: string) => {
+    stopSpeaking();
 
     try {
       const res = await fetch("/api/voice/tts", {
@@ -170,6 +200,14 @@ export default function Chat() {
         setAudioLevel(0);
         URL.revokeObjectURL(url);
         ctx.close().catch(() => {});
+        // Em modo conversa continua, volta a escutar automaticamente apos falar
+        if (continuousRef.current) {
+          setTimeout(() => {
+            if (continuousRef.current && !mediaRecRef.current) {
+              startOfflineRecording();
+            }
+          }, 450);
+        }
       };
       audio.onerror = () => {
         setSpeaking(false);
@@ -205,7 +243,7 @@ export default function Chat() {
   };
 
   const isActiveTyping = Boolean(
-    store.activeConvId && store.typingByConv[store.activeConvId],
+    stageThinking || (store.activeConvId && store.typingByConv[store.activeConvId]),
   );
   const presenceState: PresenceState = listening
     ? "listening"
@@ -230,9 +268,28 @@ export default function Chat() {
 
   useEffect(() => {
     const qp = searchParams.get("project");
+    const qVoice = searchParams.get("voice");
+    const qDelay = Number(searchParams.get("delay") || "0");
+
     if (qp) {
       setProjectScope(qp);
       store.setActiveConv(null);
+    }
+
+    if (qVoice === "1") {
+      // Modo hands-free acionado por duas palmas: conversa direto na tela do holograma 3D!
+      setSearchParams({}, { replace: true });
+      store.setActiveConv(null);
+      setTtsOn(true);
+      setContinuousVoice(true);
+      continuousRef.current = true;
+      const waitMs = Number.isFinite(qDelay) && qDelay > 0 ? qDelay : 800;
+      setTimeout(() => {
+        if (continuousRef.current && !mediaRecRef.current) {
+          startOfflineRecording();
+        }
+      }, waitMs);
+    } else if (qp) {
       setSearchParams({}, { replace: true });
     }
   }, [searchParams]);
@@ -290,24 +347,48 @@ export default function Chat() {
     if (store.activeConvId === id) store.setActiveConv(null);
   };
 
-  const send = async () => {
-    const text = input.trim();
-    const targetConvId = store.activeConvId;
-    if (!text || !targetConvId || store.typingByConv[targetConvId]) return;
+  const send = async (overrideText?: string) => {
+    const text = (typeof overrideText === "string" ? overrideText : input).trim();
+    if (!text) return;
 
-    setInput("");
+    let targetConvId = useStore.getState().activeConvId;
+    const isHologramStage = !targetConvId;
+
+    // Se estiver na tela cheia do holograma 3D, cria/reusa uma sessao de voz silenciosa sem sair da tela
+    if (isHologramStage) {
+      if (stageThinking) return;
+      if (!voiceConvIdRef.current) {
+        try {
+          const r = await chatAPI.createConversation("Sessão de Voz", projectScope || null);
+          store.addConversation(r.data);
+          voiceConvIdRef.current = r.data.id;
+        } catch {
+          return;
+        }
+      }
+      targetConvId = voiceConvIdRef.current;
+      setLivePrompt(text);
+      setLiveReply("");
+      setStageThinking(true);
+    } else if (useStore.getState().typingByConv[targetConvId!]) {
+      return;
+    }
+
+    if (typeof overrideText !== "string") setInput("");
     const tempUserId = `temp-u-${Date.now()}`;
     const tempAsstId = `temp-a-${Date.now()}`;
     let streamBubbleAdded = false;
 
-    store.pushMessage({
-      id: tempUserId,
-      conversation_id: targetConvId,
-      role: "user",
-      content: text,
-      created_at: new Date().toISOString(),
-    });
-    store.setConvTyping(targetConvId, true);
+    if (!isHologramStage) {
+      store.pushMessage({
+        id: tempUserId,
+        conversation_id: targetConvId!,
+        role: "user",
+        content: text,
+        created_at: new Date().toISOString(),
+      });
+    }
+    store.setConvTyping(targetConvId!, true);
 
     try {
       const response = await fetch("/api/chat/send/stream", {
@@ -354,12 +435,15 @@ export default function Chat() {
               cur.replaceMessage(tempUserId, evt.user_message);
             }
           } else if (evt.type === "token" && evt.content) {
+            if (isHologramStage) {
+              setLiveReply((prev) => prev + evt.content);
+            }
             if (cur.activeConvId === targetConvId) {
               if (!streamBubbleAdded) {
                 streamBubbleAdded = true;
                 cur.pushMessage({
                   id: tempAsstId,
-                  conversation_id: targetConvId,
+                  conversation_id: targetConvId!,
                   role: "assistant",
                   content: evt.content,
                   sources: streamSources,
@@ -387,38 +471,42 @@ export default function Chat() {
               });
             }
 
-            if (cur.activeConvId === targetConvId) {
+            if (isHologramStage) {
+              setLiveReply(evt.assistant_message.content);
+              speakResponse(evt.assistant_message.content);
+            } else if (cur.activeConvId === targetConvId) {
               if (streamBubbleAdded) {
                 cur.replaceMessage(tempAsstId, evt.assistant_message);
               } else {
                 cur.pushMessage(evt.assistant_message);
               }
+              if (ttsOn) {
+                speakResponse(evt.assistant_message.content);
+              }
             } else {
-              cur.markConvUnread(targetConvId);
-              setToast({ convId: targetConvId, title: resolvedTitle });
-            }
-
-            // Voz neural brasileira + sincronizacao audioLevel com o holograma
-            if (ttsOn && cur.activeConvId === targetConvId) {
-              speakResponse(evt.assistant_message.content);
+              cur.markConvUnread(targetConvId!);
+              setToast({ convId: targetConvId!, title: resolvedTitle });
             }
           }
         }
       }
     } catch {
-      const currentState = useStore.getState();
-      if (currentState.activeConvId === targetConvId) {
-        currentState.pushMessage({
+      const errMsg =
+        "Falha ao conectar ao backend do J.A.R.B.A.S. Verifique se o servidor e o Ollama estão ativos.";
+      if (isHologramStage) {
+        setLiveReply(errMsg);
+      } else if (targetConvId && useStore.getState().activeConvId === targetConvId) {
+        useStore.getState().pushMessage({
           id: Date.now().toString(),
           conversation_id: targetConvId,
           role: "assistant",
-          content:
-            "Falha ao conectar ao backend do J.A.R.B.A.S. Verifique se o servidor e o Ollama estão ativos.",
+          content: errMsg,
           created_at: new Date().toISOString(),
         });
       }
     } finally {
-      useStore.getState().setConvTyping(targetConvId, false);
+      if (targetConvId) useStore.getState().setConvTyping(targetConvId, false);
+      if (isHologramStage) setStageThinking(false);
     }
   };
 
@@ -429,51 +517,202 @@ export default function Chat() {
     }
   };
 
-  const toggleVoice = () => {
+  const stopOfflineRecording = () => {
+    if (vadRafRef.current) {
+      cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = 0;
+    }
+    if (mediaRecRef.current && mediaRecRef.current.state !== "inactive") {
+      try {
+        mediaRecRef.current.stop();
+      } catch {}
+    }
+    mediaRecRef.current = null;
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    setListening(false);
+  };
+
+  const startOfflineRecording = async () => {
     setVoiceError(null);
-    const SR =
-      (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      setVoiceError(
-        "Reconhecimento de voz não suportado neste navegador. Use Google Chrome ou Microsoft Edge.",
-      );
+    stopSpeaking(); // Interrupcao imediata de fala (barge-in)
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setVoiceError("Microfone indisponível neste navegador.");
       return;
     }
-    if (listening) {
-      recRef.current?.stop();
-      setListening(false);
-      return;
-    }
+
     try {
-      const rec = new SR();
-      rec.lang = "pt-BR";
-      rec.continuous = false;
-      rec.interimResults = true;
-      const baseInput = input ? input + " " : "";
-      rec.onresult = (e: any) => {
-        let transcript = "";
-        for (let i = 0; i < e.results.length; i++) {
-          transcript += e.results[i][0].transcript;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      mediaRecRef.current = recorder;
+
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      // VAD (Detector de silencio) para encerrar fala automaticamente
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
+      const vadCtx = new AudioCtx();
+      const source = vadCtx.createMediaStreamSource(stream);
+      const analyser = vadCtx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      const timeData = new Uint8Array(analyser.fftSize);
+
+      let heardSpeech = false;
+      let silenceStart = 0;
+      const startedAt = performance.now();
+
+      const checkVad = () => {
+        if (!mediaRecRef.current || mediaRecRef.current.state !== "recording") {
+          vadCtx.close().catch(() => {});
+          return;
         }
-        setInput(baseInput + transcript);
+        analyser.getByteTimeDomainData(timeData);
+        let sumSq = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const norm = (timeData[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        const now = performance.now();
+
+        if (rms > 0.025) {
+          heardSpeech = true;
+          silenceStart = 0;
+        } else if (heardSpeech) {
+          if (!silenceStart) silenceStart = now;
+          if (now - silenceStart > 1350) {
+            vadCtx.close().catch(() => {});
+            stopOfflineRecording();
+            return;
+          }
+        } else if (now - startedAt > 12000) {
+          vadCtx.close().catch(() => {});
+          stopOfflineRecording();
+          return;
+        }
+        vadRafRef.current = requestAnimationFrame(checkVad);
       };
-      rec.onend = () => setListening(false);
-      rec.onerror = (e: any) => {
+
+      recorder.onstop = async () => {
+        vadCtx.close().catch(() => {});
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+          mediaStreamRef.current = null;
+        }
+        mediaRecRef.current = null;
         setListening(false);
-        const code = e?.error || "unknown";
-        setVoiceError(
-          VOICE_ERROR_MSG[code] || `Erro no reconhecimento de voz (${code}).`,
-        );
+
+        const blob = new Blob(chunks, { type: mimeType || "audio/webm" });
+        if (blob.size < 600 || !heardSpeech) {
+          if (continuousRef.current) {
+            setTimeout(() => {
+              if (continuousRef.current && !mediaRecRef.current) {
+                startOfflineRecording();
+              }
+            }, 400);
+          }
+          return;
+        }
+
+        setTranscribing(true);
+        try {
+          const form = new FormData();
+          form.append("file", blob, "voice.webm");
+          form.append("language", "pt");
+          const res = await fetch("/api/voice/stt", {
+            method: "POST",
+            body: form,
+          });
+          if (!res.ok) throw new Error(`STT HTTP ${res.status}`);
+          const data = await res.json();
+          let transcript = String(data.text || "").trim();
+
+          if (!transcript) {
+            if (continuousRef.current) {
+              setTimeout(() => {
+                if (continuousRef.current && !mediaRecRef.current) {
+                  startOfflineRecording();
+                }
+              }, 400);
+            }
+            return;
+          }
+
+          // Filtro opcional de Wake Word ("Jarbas") no modo continuo
+          if (continuousRef.current && wakeWordRef.current) {
+            const wakeRegex = /\bjarb[ae]s\b[:,]?\s*/i;
+            if (!wakeRegex.test(transcript)) {
+              setTimeout(() => {
+                if (continuousRef.current && !mediaRecRef.current) {
+                  startOfflineRecording();
+                }
+              }, 400);
+              return;
+            }
+            transcript = transcript.replace(wakeRegex, "").trim();
+            if (!transcript) return;
+          }
+
+          if (continuousRef.current || !useStore.getState().activeConvId) {
+            send(transcript);
+          } else {
+            setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+          }
+        } catch (err: any) {
+          setVoiceError(
+            `Erro no Whisper offline: ${err?.message || "falha na transcrição"}`,
+          );
+        } finally {
+          setTranscribing(false);
+        }
       };
-      rec.start();
-      recRef.current = rec;
+
+      recorder.start(250);
       setListening(true);
+      vadRafRef.current = requestAnimationFrame(checkVad);
     } catch (err: any) {
       setListening(false);
       setVoiceError(
-        `Não foi possível iniciar o microfone: ${err?.message || "erro desconhecido"}`,
+        err?.name === "NotAllowedError"
+          ? VOICE_ERROR_MSG["not-allowed"]
+          : `Não foi possível acessar o microfone: ${err?.message || "erro"}`,
       );
+    }
+  };
+
+  const toggleVoice = () => {
+    if (listening) {
+      stopOfflineRecording();
+    } else {
+      startOfflineRecording();
+    }
+  };
+
+  const toggleContinuousVoice = () => {
+    const next = !continuousVoice;
+    setContinuousVoice(next);
+    if (next) {
+      setTtsOn(true);
+      setShowPresenceHeader(true);
+      startOfflineRecording();
+    } else {
+      stopOfflineRecording();
     }
   };
 
@@ -592,22 +831,128 @@ export default function Chat() {
         {!store.activeConvId ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center p-6 animate-hud-enter overflow-y-auto">
             <JarbasPresence state={presenceState} audioLevel={audioLevel} />
-            <div className="mt-1">
-              <h2 className="text-xl font-bold text-white mb-1">
-                J.A.R.B.A.S. Pronto
-              </h2>
-              <p className="text-j-muted text-xs max-w-md">
-                Inicie uma conversa para consultar o Cofre local, isolar
-                contexto de um projeto ou analisar documentos.
-              </p>
+
+            {/* Legenda ao vivo da conversa direto no holograma */}
+            {livePrompt || liveReply ? (
+              <div className="w-full max-w-xl hud-panel rounded-lg p-4 text-left space-y-2 max-h-48 overflow-y-auto">
+                {livePrompt && (
+                  <p className="text-[11px] font-mono text-j-purpleBright">
+                    VOCÊ // <span className="text-j-muted">{livePrompt}</span>
+                  </p>
+                )}
+                {liveReply ? (
+                  <div className="text-xs text-j-text leading-relaxed">
+                    <MarkdownViewer content={liveReply} />
+                  </div>
+                ) : (
+                  <p className="text-xs font-mono text-j-muted flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-j-purpleBright" />
+                    Processando resposta...
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="mt-1">
+                <h2 className="text-xl font-bold text-white mb-1">
+                  J.A.R.B.A.S. Pronto
+                </h2>
+                <p className="text-j-muted text-xs max-w-md">
+                  Fale diretamente aqui pelo microfone ou digite abaixo — sem precisar abrir um chat antes.
+                </p>
+              </div>
+            )}
+
+            {voiceError && (
+              <div className="w-full max-w-xl px-3 py-2 rounded bg-red-500/15 border border-red-500/40 text-xs text-red-300 font-mono">
+                {voiceError}
+              </div>
+            )}
+
+            {/* Controles diretos de voz na tela do holograma */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                onClick={toggleVoice}
+                disabled={transcribing}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-mono text-xs uppercase tracking-wider border transition-all ${
+                  listening
+                    ? "bg-red-500/20 text-red-300 border-red-500/60 animate-pulse"
+                    : transcribing
+                      ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
+                      : "bg-j-purple/20 hover:bg-j-purple/30 text-white border-j-purple/50"
+                }`}
+              >
+                {transcribing ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Transcrevendo...
+                  </>
+                ) : listening ? (
+                  <>
+                    <MicOff className="w-3.5 h-3.5" /> Ouvindo... (Clique p/ parar)
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3.5 h-3.5 text-j-purpleBright" /> Falar Agora
+                  </>
+                )}
+              </button>
+
+              <button
+                onClick={toggleContinuousVoice}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-mono text-xs border transition-colors ${
+                  continuousVoice
+                    ? "bg-j-purple/25 text-white border-j-purple/60 animate-pulse"
+                    : "bg-j-surface hover:bg-j-hover text-j-muted hover:text-white border-j-border"
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5" />
+                {continuousVoice ? "Voz Contínua ON" : "Voz Contínua"}
+              </button>
+
+              {speaking && (
+                <button
+                  onClick={stopSpeaking}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-mono text-xs bg-red-500/15 text-red-300 border border-red-500/40 hover:bg-red-500/25"
+                >
+                  <Square className="w-3 h-3 fill-current" /> Parar Fala
+                </button>
+              )}
+
+              {voiceConvIdRef.current && (
+                <button
+                  onClick={() => store.setActiveConv(voiceConvIdRef.current)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg font-mono text-xs bg-j-surface hover:bg-j-hover text-j-muted hover:text-j-purpleBright border border-j-border"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" /> Ver Chat Completo
+                </button>
+              )}
             </div>
-            <button
-              onClick={newConversation}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-j-purple/20
-                         hover:bg-j-purple/30 text-white font-mono text-xs tracking-wider uppercase transition-all border border-j-purple/50"
-            >
-              <Plus className="w-4 h-4 text-j-purpleBright" /> Nova Conversa
-            </button>
+
+            {/* Campo rapido para digitar tambem direto na tela do holograma */}
+            <div className="w-full max-w-xl flex items-center gap-2 bg-j-card border border-j-border rounded-xl px-3 py-2 focus-within:border-j-purple/50">
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+                placeholder="Ou digite diretamente para o J.A.R.B.A.S. aqui..."
+                className="flex-1 bg-transparent text-sm text-j-text placeholder-j-dim outline-none px-1"
+              />
+              <button
+                onClick={() => send()}
+                disabled={!input.trim() || isActiveTyping}
+                className="p-2 rounded-lg bg-j-purple/20 hover:bg-j-purple/30 text-j-purpleBright border border-j-purple/40 disabled:opacity-30"
+              >
+                {isActiveTyping ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -628,13 +973,13 @@ export default function Chat() {
                   value={selectedVoice}
                   onChange={(e) => setSelectedVoice(e.target.value)}
                   className="bg-j-card border border-j-border rounded px-2 py-1 text-[10px] font-mono text-j-text outline-none focus:border-j-purple/50"
-                  title="Escolher timbre de voz neural local (Kokoro-82M / Piper)"
+                  title="Escolher voz (Híbrido: Neural PT-BR + Fallback Local Offline)"
                 >
-                  <option value="jarbas" className="bg-j-card">VOZ // J.A.R.B.A.S. (BARÍTONO)</option>
-                  <option value="george" className="bg-j-card">VOZ // GEORGE (BRITÂNICO RP)</option>
-                  <option value="lewis" className="bg-j-card">VOZ // LEWIS (BARÍTONO QUENTE)</option>
-                  <option value="alex" className="bg-j-card">VOZ // ALEX (PT-BR SUAVE)</option>
-                  <option value="cadu" className="bg-j-card">VOZ // CADU (PIPER)</option>
+                  <option value="jarbas_br" className="bg-j-card">VOZ // J.A.R.B.A.S. BR (BARÍTONO CALMO)</option>
+                  <option value="antonio_grave" className="bg-j-card">VOZ // J.A.R.B.A.S. GRAVE PROFUNDO</option>
+                  <option value="antonio" className="bg-j-card">VOZ // ANTONIO NATURAL (PT-BR)</option>
+                  <option value="jarbas" className="bg-j-card">VOZ // OFFLINE KOKORO (PT-BR)</option>
+                  <option value="cadu" className="bg-j-card">VOZ // OFFLINE PIPER (CADU)</option>
                 </select>
                 <button
                   onClick={() => {
@@ -649,6 +994,70 @@ export default function Chat() {
                 >
                   <Volume2 className="w-3 h-3" /> Testar Voz
                 </button>
+                <button
+                  onClick={async () => {
+                    if (!store.activeConvId || learningBusy) return;
+                    setLearningBusy(true);
+                    setLearnNotice(null);
+                    try {
+                      const res = await learningAPI.analyzeConversation(store.activeConvId);
+                      window.dispatchEvent(new Event("jarbas:inbox-updated"));
+                      setLearnNotice(
+                        res.data.created_count > 0
+                          ? `${res.data.created_count} aprendizado(s) enviado(s) para o Knowledge Inbox.`
+                          : "Nenhum fato novo relevante detectado nesta conversa.",
+                      );
+                    } catch {
+                      setLearnNotice("Erro ao analisar conversa.");
+                    } finally {
+                      setLearningBusy(false);
+                    }
+                  }}
+                  disabled={learningBusy}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10px] bg-j-card text-j-purpleBright border-j-purple/40 hover:bg-j-purple/20 transition-colors disabled:opacity-50"
+                  title="Extrair fatos, decisões e preferências desta conversa para o Knowledge Inbox"
+                >
+                  {learningBusy ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
+                  Aprender
+                </button>
+                <button
+                  onClick={toggleContinuousVoice}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10px] transition-colors ${
+                    continuousVoice
+                      ? "bg-j-purple/25 text-white border-j-purple/60 animate-pulse"
+                      : "bg-j-card text-j-muted border-j-border hover:text-j-purpleBright"
+                  }`}
+                  title="Conversa contínua 100% offline (Whisper STT + VAD + resposta falada automática)"
+                >
+                  <Radio className="w-3 h-3" />
+                  {continuousVoice ? "Voz Contínua ON" : "Voz Contínua"}
+                </button>
+                {continuousVoice && (
+                  <button
+                    onClick={() => setWakeWordOnly(!wakeWordOnly)}
+                    className={`px-2 py-1 rounded border text-[10px] transition-colors ${
+                      wakeWordOnly
+                        ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
+                        : "bg-j-card text-j-muted border-j-border hover:text-j-text"
+                    }`}
+                    title='Quando ativo, só responde se você disser "Jarbas"'
+                  >
+                    {wakeWordOnly ? 'Wake: "Jarbas"' : "Wake: Livre"}
+                  </button>
+                )}
+                {speaking && (
+                  <button
+                    onClick={stopSpeaking}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded border text-[10px] bg-red-500/15 text-red-400 border-red-500/40 hover:bg-red-500/25 transition-colors"
+                    title="Interromper fala atual do J.A.R.B.A.S."
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" /> Parar Fala
+                  </button>
+                )}
                 <button
                   onClick={() => setShowPresenceHeader(!showPresenceHeader)}
                   className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10px] transition-colors ${
@@ -670,6 +1079,26 @@ export default function Chat() {
                   state={presenceState}
                   audioLevel={audioLevel}
                 />
+              </div>
+            )}
+
+            {learnNotice && (
+              <div className="px-6 py-2 bg-j-purple/15 border-b border-j-purple/30 flex items-center justify-between text-xs font-mono text-j-purpleBright">
+                <span>{learnNotice}</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => navigate("/inbox")}
+                    className="px-2.5 py-0.5 rounded bg-j-purple/25 hover:bg-j-purple/35 text-white border border-j-purple/50 text-[10px]"
+                  >
+                    Abrir Inbox
+                  </button>
+                  <button
+                    onClick={() => setLearnNotice(null)}
+                    className="text-j-muted hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -759,17 +1188,28 @@ export default function Chat() {
                     )}
                   </button>
 
-                  {/* Input por voz */}
+                  {/* Input por voz (Whisper 100% Offline) */}
                   <button
                     onClick={toggleVoice}
-                    title={listening ? "Stop listening" : "Voice input"}
+                    disabled={transcribing}
+                    title={
+                      transcribing
+                        ? "Transcrevendo áudio offline (Whisper)..."
+                        : listening
+                          ? "Parar gravação"
+                          : "Falar (Whisper 100% offline)"
+                    }
                     className={`p-2 rounded-lg transition-all ${
-                      listening
-                        ? "bg-red-400/10 text-red-400 border border-red-400/30 animate-pulse"
-                        : "text-j-muted hover:text-j-text hover:bg-j-hover"
+                      transcribing
+                        ? "bg-j-purple/20 text-j-purpleBright border border-j-purple/40"
+                        : listening
+                          ? "bg-red-400/10 text-red-400 border border-red-400/30 animate-pulse"
+                          : "text-j-muted hover:text-j-text hover:bg-j-hover"
                     }`}
                   >
-                    {listening ? (
+                    {transcribing ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : listening ? (
                       <MicOff className="w-4 h-4" />
                     ) : (
                       <Mic className="w-4 h-4" />
@@ -778,7 +1218,7 @@ export default function Chat() {
 
                   {/* Enviar */}
                   <button
-                    onClick={send}
+                    onClick={() => send()}
                     disabled={!input.trim() || isActiveTyping}
                     className="p-2 rounded-lg bg-j-cyan/10 hover:bg-j-cyan/20 text-j-cyan
                                transition-all border border-j-cyan/20

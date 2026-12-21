@@ -11,6 +11,8 @@ import type {
   TagItem,
   GraphData,
   DocumentChunksResponse,
+  InboxResponse,
+  LearningSuggestion,
 } from "../types";
 
 const http = axios.create({
@@ -65,8 +67,9 @@ export const documentsAPI = {
     });
   },
   list: () => http.get<any[]>("/documents/list"),
-  getChunks: (id: string) =>
-    http.get<DocumentChunksResponse>(`/documents/${id}/chunks`),
+  getChunks: (id: string, params?: { offset?: number; limit?: number; q?: string }) =>
+    http.get<DocumentChunksResponse>(`/documents/${id}/chunks`, { params }),
+  fileUrl: (id: string) => `/api/documents/${id}/file`,
   delete: (id: string) => http.delete(`/documents/${id}`),
 };
 
@@ -77,6 +80,66 @@ export const intelligenceAPI = {
   reindexEmbeddings: () =>
     http.post<{ message: string; total_items: number; indexed_items: number; total_vectors: number }>(
       `/intelligence/embeddings/reindex`,
+    ),
+};
+
+export const learningAPI = {
+  getInbox: (status: string = "pending") =>
+    http.get<InboxResponse>("/learning/inbox", { params: { status } }),
+  analyzeConversation: (conversationId: string) =>
+    http.post<{ created_count: number; items: LearningSuggestion[] }>(
+      `/learning/analyze/conversation/${conversationId}`,
+    ),
+  detectPatterns: () =>
+    http.post<{ created_count: number; items: LearningSuggestion[] }>(
+      "/learning/detect-patterns",
+    ),
+  approve: (
+    id: string,
+    overrides?: Partial<{
+      title: string;
+      content: string;
+      suggested_type: string;
+      category_name: string;
+      tags: string;
+    }>,
+  ) => http.post(`/learning/inbox/${id}/approve`, overrides || {}),
+  merge: (id: string, target_id?: string, additional_content?: string) =>
+    http.post(`/learning/inbox/${id}/merge`, { target_id, additional_content }),
+  reject: (id: string) => http.post(`/learning/inbox/${id}/reject`),
+  remove: (id: string) => http.delete(`/learning/inbox/${id}`),
+};
+
+export const desktopAPI = {
+  getMetrics: () => http.get<any>("/desktop/metrics"),
+  getSecurity: () => http.get<any>("/desktop/security"),
+  setKillSwitch: (active: boolean) =>
+    http.post<{ kill_switch: boolean }>("/desktop/security/kill-switch", { active }),
+  addPath: (path: string, label?: string) =>
+    http.post("/desktop/security/paths", { path, label: label || "" }),
+  removePath: (id: string) => http.delete(`/desktop/security/paths/${id}`),
+  addApp: (data: { alias: string; display_name: string; command: string; risk_level?: number }) =>
+    http.post("/desktop/security/apps", data),
+  removeApp: (id: string) => http.delete(`/desktop/security/apps/${id}`),
+  openApp: (alias: string) => http.post("/desktop/action/open-app", { alias }),
+  listDir: (path: string) => http.post("/desktop/action/list-dir", { path }),
+  openPath: (path: string) => http.post("/desktop/action/open-path", { path }),
+  browserSearch: (query: string) => http.post("/desktop/action/browser-search", { query }),
+  screenshot: () => http.post<{ filename: string; width: number; height: number; url: string }>("/desktop/action/screenshot"),
+  getAudit: (limit = 50) => http.get<any[]>("/desktop/audit", { params: { limit } }),
+};
+
+export const codeAPI = {
+  linkRepo: (projectId: string, repo_path: string) =>
+    http.post(`/code/projects/${projectId}/link-repo`, { repo_path }),
+  scan: (projectId: string, save_map_to_vault = true) =>
+    http.post<any>(`/code/projects/${projectId}/scan`, { save_map_to_vault }),
+  searchSymbols: (projectId: string, q = "", kind = "all") =>
+    http.get<any>(`/code/projects/${projectId}/symbols`, { params: { q, kind } }),
+  getGit: (projectId: string) => http.get<any>(`/code/projects/${projectId}/git`),
+  suggestCommit: (projectId: string) =>
+    http.post<{ suggestion: string; changed_count: number; source: string }>(
+      `/code/projects/${projectId}/git/suggest-commit`,
     ),
 };
 

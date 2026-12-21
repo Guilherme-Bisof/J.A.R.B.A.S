@@ -36,6 +36,9 @@ import {
   ArrowDownLeft,
   LayoutGrid,
   Network,
+  FileText,
+  ExternalLink,
+  Layers,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -113,6 +116,11 @@ export default function KnowledgeView() {
   const [selectedItem, setSelectedItem] = useState<Knowledge | null>(null);
   const [itemLinks, setItemLinks] = useState<KnowledgeLink[]>([]);
   const [loadingLinks, setLoadingLinks] = useState(false);
+  const [docTab, setDocTab] = useState<"pdf" | "summary" | "chunks">("pdf");
+  const [chunkQuery, setChunkQuery] = useState("");
+  const [chunkOffset, setChunkOffset] = useState(0);
+  const [loadingChunks, setLoadingChunks] = useState(false);
+  const CHUNK_PAGE_SIZE = 10;
   const [docChunks, setDocChunks] = useState<DocumentChunksResponse | null>(null);
   const [newLinkTargetId, setNewLinkTargetId] = useState("");
   const [newLinkType, setNewLinkType] = useState("reference");
@@ -308,6 +316,26 @@ export default function KnowledgeView() {
     }
   };
 
+  const loadDocumentChunks = async (
+    itemId: string,
+    offset = 0,
+    q = "",
+  ) => {
+    setLoadingChunks(true);
+    try {
+      const r = await documentsAPI.getChunks(itemId, {
+        offset,
+        limit: CHUNK_PAGE_SIZE,
+        q: q.trim() || undefined,
+      });
+      setDocChunks(r.data);
+    } catch {
+      setDocChunks(null);
+    } finally {
+      setLoadingChunks(false);
+    }
+  };
+
   // Visualizador e Links
   const openViewer = async (k: Knowledge) => {
     setSelectedItem(k);
@@ -316,6 +344,10 @@ export default function KnowledgeView() {
     setAnalyzerInput("");
     setNewLinkTargetId("");
     setDocChunks(null);
+    setChunkQuery("");
+    setChunkOffset(0);
+    const isPdf = (k.title || "").toLowerCase().endsWith(".pdf");
+    setDocTab(isPdf ? "pdf" : "summary");
     setLoadingLinks(true);
     try {
       const res = await linksAPI.getLinks(k.id);
@@ -326,10 +358,7 @@ export default function KnowledgeView() {
       setLoadingLinks(false);
     }
     if (k.item_type === "document") {
-      documentsAPI
-        .getChunks(k.id)
-        .then((r) => setDocChunks(r.data))
-        .catch(() => setDocChunks(null));
+      loadDocumentChunks(k.id, 0, "");
     }
   };
 
@@ -484,56 +513,213 @@ export default function KnowledgeView() {
           )}
         </div>
 
-        {/* Conteudo Markdown */}
-        <div className="hud-panel rounded-lg p-6 mb-4">
-          <h2 className="text-xs font-semibold text-j-muted uppercase tracking-wider mb-3">
-            Conteúdo
-          </h2>
-          {selectedItem.content ? (
-            <MarkdownViewer
-              content={selectedItem.content}
-              onWikiLinkClick={handleWikiLinkClick}
-            />
-          ) : (
-            <span className="text-sm text-j-muted italic">Sem conteúdo.</span>
-          )}
-        </div>
-
-        {/* Metadados e Chunks do Documento (Sprint 3) */}
-        {selectedItem.item_type === "document" && docChunks && (
+        {/* Workspace de Documento (Abas: PDF Nativo | Resumo & Notas | Chunks Paginados) */}
+        {selectedItem.item_type === "document" ? (
           <div className="hud-panel rounded-lg p-5 mb-4">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-xs font-mono font-semibold text-j-purpleBright uppercase tracking-[0.14em]">
-                DOCUMENT_INTELLIGENCE // {docChunks.extension.toUpperCase()} · {docChunks.total_pages} PÁG. · {docChunks.total_chunks} CHUNKS
-              </h2>
-              <span className="text-[10px] font-mono text-j-muted truncate max-w-xs">
-                {docChunks.source}
-              </span>
-            </div>
-            {docChunks.chunks.length === 0 ? (
-              <p className="text-xs text-j-muted italic">
-                Documento anterior à Sprint 3 (sem chunks indexados). Faça re-upload para gerar chunks por página.
-              </p>
-            ) : (
-              <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
-                {docChunks.chunks.map((ch) => (
-                  <div
-                    key={ch.id}
-                    className="bg-j-surface border border-j-border rounded-md p-3"
-                  >
-                    <div className="flex items-center justify-between text-[10px] font-mono text-j-purpleBright mb-1">
-                      <span>
-                        CHUNK #{ch.chunk_index + 1}
-                        {ch.page_number ? ` · PÁG. ${ch.page_number}` : ""}
-                      </span>
-                      <span className="text-j-dim">{ch.char_count} chars</span>
-                    </div>
-                    <p className="text-xs text-j-muted line-clamp-3 leading-relaxed">
-                      {ch.content}
-                    </p>
-                  </div>
-                ))}
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-j-border">
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setDocTab("pdf")}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono border transition-colors ${
+                    docTab === "pdf"
+                      ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
+                      : "bg-j-surface text-j-muted border-j-border hover:text-j-text"
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5" /> Documento
+                </button>
+                <button
+                  onClick={() => setDocTab("summary")}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono border transition-colors ${
+                    docTab === "summary"
+                      ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
+                      : "bg-j-surface text-j-muted border-j-border hover:text-j-text"
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" /> Resumo & Notas
+                </button>
+                <button
+                  onClick={() => setDocTab("chunks")}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-mono border transition-colors ${
+                    docTab === "chunks"
+                      ? "bg-j-purple/20 text-j-purpleBright border-j-purple/50"
+                      : "bg-j-surface text-j-muted border-j-border hover:text-j-text"
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" /> Índice ({docChunks?.total_chunks ?? 0} trechos)
+                </button>
               </div>
+
+              <div className="flex items-center gap-2 text-[10px] font-mono">
+                {docChunks && (
+                  <span className="text-j-muted">
+                    {docChunks.extension.toUpperCase()} · {docChunks.total_pages} PÁG.
+                  </span>
+                )}
+                {docChunks?.indexing_status === "indexing" ? (
+                  <span className="px-2 py-0.5 rounded bg-j-purple/20 text-j-purpleBright border border-j-purple/40 flex items-center gap-1">
+                    <Loader2 className="w-3 h-3 animate-spin" /> INDEXANDO VETORES...
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    RAG PRONTO
+                  </span>
+                )}
+                {docChunks?.file_exists && (
+                  <a
+                    href={documentsAPI.fileUrl(selectedItem.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-j-surface hover:bg-j-hover text-j-text border border-j-border transition-colors"
+                  >
+                    <ExternalLink className="w-3 h-3" /> Abrir original
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {docTab === "pdf" && (
+              <div>
+                {docChunks?.file_exists && selectedItem.title.toLowerCase().endsWith(".pdf") ? (
+                  <iframe
+                    src={documentsAPI.fileUrl(selectedItem.id)}
+                    title={selectedItem.title}
+                    className="w-full h-[640px] rounded border border-j-border bg-[#0b0912]"
+                  />
+                ) : (
+                  <div className="bg-j-surface border border-j-border rounded p-6 text-center space-y-2">
+                    <p className="text-xs text-j-muted font-mono">
+                      Visualização embutida nativa disponível para arquivos PDF.
+                    </p>
+                    <div className="flex justify-center gap-2 pt-2">
+                      <button
+                        onClick={() => setDocTab("summary")}
+                        className="px-3 py-1.5 rounded text-xs font-mono bg-j-purple/20 text-j-purpleBright border border-j-purple/40"
+                      >
+                        Ver Resumo
+                      </button>
+                      <button
+                        onClick={() => setDocTab("chunks")}
+                        className="px-3 py-1.5 rounded text-xs font-mono bg-j-card text-j-text border border-j-border"
+                      >
+                        Pesquisar Trechos
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {docTab === "summary" && (
+              <div>
+                {selectedItem.content ? (
+                  <MarkdownViewer
+                    content={selectedItem.content}
+                    onWikiLinkClick={handleWikiLinkClick}
+                  />
+                ) : (
+                  <span className="text-sm text-j-muted italic">Sem resumo ou notas.</span>
+                )}
+              </div>
+            )}
+
+            {docTab === "chunks" && (
+              <div className="space-y-3">
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-j-dim absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={chunkQuery}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setChunkQuery(val);
+                        setChunkOffset(0);
+                        loadDocumentChunks(selectedItem.id, 0, val);
+                      }}
+                      placeholder="Buscar palavra dentro do documento ou digite o número da página (ex: 12)..."
+                      className="w-full bg-j-surface border border-j-border rounded pl-9 pr-3 py-2 text-xs text-white outline-none focus:border-j-purple/50"
+                    />
+                  </div>
+                </div>
+
+                {loadingChunks ? (
+                  <div className="flex items-center justify-center py-8 text-xs font-mono text-j-muted gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-j-purpleBright" /> Carregando trechos...
+                  </div>
+                ) : !docChunks || docChunks.chunks.length === 0 ? (
+                  <p className="text-xs text-j-muted italic py-4">
+                    Nenhum trecho encontrado para este filtro.
+                  </p>
+                ) : (
+                  <>
+                    <div className="space-y-2 max-h-[440px] overflow-y-auto pr-1">
+                      {docChunks.chunks.map((ch) => (
+                        <div
+                          key={ch.id}
+                          className="bg-j-surface border border-j-border rounded-md p-3"
+                        >
+                          <div className="flex items-center justify-between text-[10px] font-mono text-j-purpleBright mb-1">
+                            <span>
+                              TRECHO #{ch.chunk_index + 1}
+                              {ch.page_number ? ` · PÁG. ${ch.page_number}` : ""}
+                            </span>
+                            <span className="text-j-dim">{ch.char_count} chars</span>
+                          </div>
+                          <p className="text-xs text-j-text/90 whitespace-pre-wrap leading-relaxed">
+                            {ch.content}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-j-border text-[11px] font-mono text-j-muted">
+                      <span>
+                        Mostrando {chunkOffset + 1}–{chunkOffset + docChunks.chunks.length} de{" "}
+                        {docChunks.filtered_chunks ?? docChunks.total_chunks} trechos
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          disabled={chunkOffset === 0}
+                          onClick={() => {
+                            const next = Math.max(0, chunkOffset - CHUNK_PAGE_SIZE);
+                            setChunkOffset(next);
+                            loadDocumentChunks(selectedItem.id, next, chunkQuery);
+                          }}
+                          className="px-2.5 py-1 rounded bg-j-surface border border-j-border hover:border-j-purple/40 disabled:opacity-40"
+                        >
+                          Anterior
+                        </button>
+                        <button
+                          disabled={!docChunks.has_more}
+                          onClick={() => {
+                            const next = chunkOffset + CHUNK_PAGE_SIZE;
+                            setChunkOffset(next);
+                            loadDocumentChunks(selectedItem.id, next, chunkQuery);
+                          }}
+                          className="px-2.5 py-1 rounded bg-j-surface border border-j-border hover:border-j-purple/40 disabled:opacity-40"
+                        >
+                          Próxima
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Conteudo Markdown padrao para Notas, Memorias e Fatos */
+          <div className="hud-panel rounded-lg p-6 mb-4">
+            <h2 className="text-xs font-semibold text-j-muted uppercase tracking-wider mb-3">
+              Conteúdo
+            </h2>
+            {selectedItem.content ? (
+              <MarkdownViewer
+                content={selectedItem.content}
+                onWikiLinkClick={handleWikiLinkClick}
+              />
+            ) : (
+              <span className="text-sm text-j-muted italic">Sem conteúdo.</span>
             )}
           </div>
         )}

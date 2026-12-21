@@ -3,7 +3,7 @@ from typing import List, Optional, Tuple
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from models import KnowledgeItem, Tag, KnowledgeTagLink, Category
+from models import KnowledgeItem, Tag, KnowledgeTagLink, Category, DocumentChunk
 
 
 def _get_item_tags_str(session: Session, item_id: str) -> str:
@@ -11,6 +11,23 @@ def _get_item_tags_str(session: Session, item_id: str) -> str:
         select(Tag).join(KnowledgeTagLink).where(KnowledgeTagLink.knowledge_id == item_id)
     ).all()
     return ", ".join(t.name for t in tags)
+
+
+def _get_fts_indexable_content(session: Session, item: KnowledgeItem) -> str:
+    """
+    Para documentos com chunks, indexa o texto completo de todos os chunks no FTS5
+    mantendo KnowledgeItem.content leve na interface.
+    """
+    if item.item_type == "document":
+        chunks = session.exec(
+            select(DocumentChunk)
+            .where(DocumentChunk.knowledge_id == item.id)
+            .order_by(DocumentChunk.chunk_index.asc())
+        ).all()
+        if chunks:
+            chunks_text = "\n".join(c.content for c in chunks if c.content)
+            return f"{item.content or ''}\n{chunks_text}".strip()
+    return item.content or ""
 
 
 def init_fts(engine) -> None:
@@ -47,7 +64,7 @@ def init_fts(engine) -> None:
                     params={
                         "item_id": item.id,
                         "title": item.title or "",
-                        "content": item.content or "",
+                        "content": _get_fts_indexable_content(session, item),
                         "tags": tags_str,
                     },
                 )
@@ -73,7 +90,7 @@ def upsert_fts_item(session: Session, item: KnowledgeItem, tags_str: Optional[st
         params={
             "item_id": item.id,
             "title": item.title or "",
-            "content": item.content or "",
+            "content": _get_fts_indexable_content(session, item),
             "tags": tags_str or "",
         },
     )

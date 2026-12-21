@@ -32,6 +32,10 @@ def create_db_and_tables() -> None:
         if conv_cols and "project_id" not in conv_cols:
             conn.execute(text("ALTER TABLE conversation ADD COLUMN project_id TEXT"))
 
+        proj_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(project)")).fetchall()]
+        if proj_cols and "repo_path" not in proj_cols:
+            conn.execute(text("ALTER TABLE project ADD COLUMN repo_path TEXT"))
+
     from core.fts import init_fts
     init_fts(engine)
 

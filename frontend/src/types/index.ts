@@ -51,6 +51,7 @@ export interface Project {
   name: string;
   description: string;
   status: string;
+  repo_path?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -134,8 +135,14 @@ export interface DocumentChunksResponse {
   title: string;
   extension: string;
   source: string;
+  file_exists?: boolean;
+  indexing_status?: "indexing" | "ready" | string;
   total_pages: number;
   total_chunks: number;
+  filtered_chunks?: number;
+  offset?: number;
+  limit?: number;
+  has_more?: boolean;
   chunks: DocumentChunkItem[];
 }
 
@@ -147,4 +154,33 @@ export interface KnowledgeLink {
   created_at: string;
   linked_title: string;
   linked_type: string;
+}
+
+export interface LearningSuggestion {
+  id: string;
+  title: string;
+  content: string;
+  suggested_type: string;
+  category_name: string;
+  tags: string;
+  confidence: number;
+  source_type: string;
+  source_id: string | null;
+  project_id: string | null;
+  duplicate_of_id: string | null;
+  duplicate_of_title: string | null;
+  status: "pending" | "approved" | "merged" | "rejected";
+  created_knowledge_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InboxResponse {
+  counts: {
+    pending: number;
+    approved: number;
+    merged: number;
+    rejected: number;
+  };
+  items: LearningSuggestion[];
 }

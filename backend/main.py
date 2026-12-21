@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from database import create_db_and_tables
-from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice
+from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice, learning, desktop, code_intel
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -40,6 +40,9 @@ app.include_router(links.router, prefix="/api/vault", tags=["Links"])
 app.include_router(documents.router, prefix="/api/documents", tags=["Documents"])
 app.include_router(intelligence.router, prefix="/api/intelligence", tags=["Intelligence"])
 app.include_router(voice.router, prefix="/api/voice", tags=["Voice"])
+app.include_router(learning.router, prefix="/api/learning", tags=["Learning"])
+app.include_router(desktop.router, prefix="/api/desktop", tags=["Desktop"])
+app.include_router(code_intel.router, prefix="/api/code", tags=["Code Intelligence"])
 
 
 @app.get("/api/health")

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { projectsAPI, vaultAPI } from "../api/client";
+import { codeAPI, projectsAPI, vaultAPI } from "../api/client";
 import { useStore } from "../store/useStore";
 import type { Project, ProjectWorkspace } from "../types";
 import {
@@ -16,6 +16,10 @@ import {
   Brain,
   Library,
   Sparkles,
+  Code2,
+  GitBranch,
+  Search,
+  Loader2,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -58,6 +62,15 @@ export default function Projects() {
   });
   const [savingItem, setSavingItem] = useState(false);
 
+  // Estado Code Intelligence (Sprint 8)
+  const [repoInput, setRepoInput] = useState("");
+  const [scanResult, setScanResult] = useState<any>(null);
+  const [scanningRepo, setScanningRepo] = useState(false);
+  const [symbolQuery, setSymbolQuery] = useState("");
+  const [symbolResults, setSymbolResults] = useState<any[] | null>(null);
+  const [commitSuggestion, setCommitSuggestion] = useState<string | null>(null);
+  const [codeNotice, setCodeNotice] = useState<{ text: string; error?: boolean } | null>(null);
+
   useEffect(() => {
     projectsAPI.getAll().then((r) => {
       store.setProjects(r.data);
@@ -69,11 +82,82 @@ export default function Projects() {
     setLoadingWs(true);
     setWsTab("all");
     setShowItemForm(false);
+    setScanResult(null);
+    setSymbolResults(null);
+    setSymbolQuery("");
+    setCommitSuggestion(null);
+    setCodeNotice(null);
     try {
       const r = await projectsAPI.getWorkspace(projectId);
       setWorkspace(r.data);
+      setRepoInput(r.data.project.repo_path || "");
     } finally {
       setLoadingWs(false);
+    }
+  };
+
+  const handleLinkRepo = async () => {
+    if (!workspace || !repoInput.trim()) return;
+    setCodeNotice(null);
+    try {
+      const res = await codeAPI.linkRepo(workspace.project.id, repoInput.trim());
+      setWorkspace({
+        ...workspace,
+        project: { ...workspace.project, repo_path: res.data.repo_path },
+      });
+      setCodeNotice({ text: `Repositório vinculado: ${res.data.repo_path}` });
+    } catch (err: any) {
+      setCodeNotice({
+        text: err.response?.data?.detail || "Falha ao vincular repositório.",
+        error: true,
+      });
+    }
+  };
+
+  const handleScanRepo = async (saveToVault = true) => {
+    if (!workspace) return;
+    setScanningRepo(true);
+    setCodeNotice(null);
+    try {
+      const res = await codeAPI.scan(workspace.project.id, saveToVault);
+      setScanResult(res.data);
+      setSymbolResults(res.data.scan?.symbols || []);
+      if (saveToVault) {
+        const wsRes = await projectsAPI.getWorkspace(workspace.project.id);
+        setWorkspace(wsRes.data);
+      }
+      setCodeNotice({
+        text: saveToVault
+          ? "Repositório escaneado e Mapa de Arquitetura salvo/atualizado no Cofre do Projeto."
+          : "Repositório escaneado com sucesso.",
+      });
+    } catch (err: any) {
+      setCodeNotice({
+        text: err.response?.data?.detail || "Erro ao escanear repositório.",
+        error: true,
+      });
+    } finally {
+      setScanningRepo(false);
+    }
+  };
+
+  const handleSearchSymbols = async (q: string) => {
+    if (!workspace) return;
+    setSymbolQuery(q);
+    try {
+      const res = await codeAPI.searchSymbols(workspace.project.id, q);
+      setSymbolResults(res.data.symbols || []);
+    } catch {}
+  };
+
+  const handleSuggestCommit = async () => {
+    if (!workspace) return;
+    setCommitSuggestion("Analisando diff local...");
+    try {
+      const res = await codeAPI.suggestCommit(workspace.project.id);
+      setCommitSuggestion(res.data.suggestion);
+    } catch (err: any) {
+      setCommitSuggestion(err.response?.data?.detail || "Erro ao sugerir commit.");
     }
   };
 
@@ -271,13 +355,14 @@ export default function Projects() {
         )}
 
         {/* Abas de tipo */}
-        <div className="flex items-center gap-1.5 mb-4">
+        <div className="flex flex-wrap items-center gap-1.5 mb-4">
           {[
             { id: "all", label: `Todos (${workspace.counts.total})` },
             { id: "note", label: `Notas (${workspace.counts.note})` },
             { id: "memory", label: `Memórias (${workspace.counts.memory})` },
             { id: "document", label: `Documentos (${workspace.counts.document})` },
             { id: "fact", label: `Fatos (${workspace.counts.fact})` },
+            { id: "code", label: "Code Intelligence" },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -292,6 +377,176 @@ export default function Projects() {
             </button>
           ))}
         </div>
+
+        {wsTab === "code" ? (
+          <div className="space-y-4">
+            {/* Vinculo de Repositorio Local + Scanner */}
+            <div className="hud-panel rounded-lg p-5 space-y-3">
+              <h3 className="text-xs font-mono text-j-purpleBright uppercase tracking-wider flex items-center gap-2">
+                <Code2 className="w-4 h-4" /> Project Scanner & Git Local (100% Offline)
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  value={repoInput}
+                  onChange={(e) => setRepoInput(e.target.value)}
+                  placeholder="C:\Users\Guilherme Bisof\Documents\Projetos\..."
+                  className="flex-1 min-w-[260px] bg-j-surface border border-j-border rounded px-3 py-2 text-xs font-mono text-white outline-none focus:border-j-purple/50"
+                />
+                <button
+                  onClick={handleLinkRepo}
+                  className="px-3.5 py-2 rounded bg-j-surface hover:bg-j-hover text-xs font-mono text-j-text border border-j-border"
+                >
+                  Vincular Pasta
+                </button>
+                <button
+                  onClick={() => handleScanRepo(true)}
+                  disabled={scanningRepo || !workspace.project.repo_path}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded bg-j-purple/25 hover:bg-j-purple/35 text-xs font-mono text-white border border-j-purple/50 disabled:opacity-40"
+                >
+                  {scanningRepo ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-j-purpleBright" />
+                  )}
+                  Escanear & Salvar Mapa
+                </button>
+              </div>
+              {codeNotice && (
+                <div
+                  className={`px-3 py-2 rounded text-xs font-mono border ${
+                    codeNotice.error
+                      ? "bg-red-500/15 border-red-500/40 text-red-300"
+                      : "bg-j-purple/15 border-j-purple/40 text-j-purpleBright"
+                  }`}
+                >
+                  {codeNotice.text}
+                </div>
+              )}
+            </div>
+
+            {scanResult && (
+              <>
+                {/* Resumo Stack + Frameworks */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="hud-panel rounded-lg p-4">
+                    <p className="text-[10px] font-mono text-j-muted mb-1">ARQUIVOS / LINHAS</p>
+                    <p className="text-xl font-mono font-bold text-white">
+                      {scanResult.scan.total_files}{" "}
+                      <span className="text-xs font-normal text-j-muted">
+                        ({scanResult.scan.total_code_lines} linhas)
+                      </span>
+                    </p>
+                  </div>
+                  <div className="hud-panel rounded-lg p-4">
+                    <p className="text-[10px] font-mono text-j-muted mb-1">FRAMEWORKS DETECTADOS</p>
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {(scanResult.scan.frameworks || []).length > 0 ? (
+                        scanResult.scan.frameworks.map((fw: string) => (
+                          <span
+                            key={fw}
+                            className="px-2 py-0.5 rounded bg-j-purple/15 text-j-purpleBright border border-j-purple/30 text-[10px] font-mono"
+                          >
+                            {fw}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-xs text-j-dim">Nenhum detectado</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="hud-panel rounded-lg p-4">
+                    <p className="text-[10px] font-mono text-j-muted mb-1">SÍMBOLOS INDEXADOS</p>
+                    <p className="text-xl font-mono font-bold text-white">
+                      {scanResult.scan.total_symbols}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Busca de Funcoes / Classes / Rotas */}
+                <div className="hud-panel rounded-lg p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-mono text-j-purpleBright uppercase tracking-wider">
+                      Busca de Funções, Classes e Rotas
+                    </h4>
+                    <div className="relative w-64">
+                      <Search className="w-3.5 h-3.5 text-j-dim absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        value={symbolQuery}
+                        onChange={(e) => handleSearchSymbols(e.target.value)}
+                        placeholder="Filtrar símbolo ou arquivo..."
+                        className="w-full bg-j-surface border border-j-border rounded pl-8 pr-2.5 py-1.5 text-xs text-white outline-none focus:border-j-purple/50"
+                      />
+                    </div>
+                  </div>
+                  <div className="max-h-56 overflow-y-auto divide-y divide-j-border bg-j-surface rounded border border-j-border">
+                    {(symbolResults || []).slice(0, 50).map((s, idx) => (
+                      <div key={`${s.file}-${s.line}-${idx}`} className="px-3 py-1.5 flex items-center justify-between text-xs font-mono">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-j-purple/15 text-j-purpleBright text-[10px] uppercase">
+                            {s.kind}
+                          </span>
+                          <span className="text-white truncate">{s.name}</span>
+                        </div>
+                        <span className="text-[10px] text-j-dim flex-shrink-0 ml-2">
+                          {s.file}:{s.line}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Git Local */}
+                {scanResult.git?.is_git_repo && (
+                  <div className="hud-panel rounded-lg p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-mono text-j-purpleBright uppercase tracking-wider flex items-center gap-2">
+                        <GitBranch className="w-3.5 h-3.5" /> Git Local · branch: {scanResult.git.branch}
+                      </h4>
+                      <button
+                        onClick={handleSuggestCommit}
+                        className="px-3 py-1 rounded bg-j-purple/20 hover:bg-j-purple/30 text-j-purpleBright text-[11px] font-mono border border-j-purple/40"
+                      >
+                        Sugerir Mensagem de Commit
+                      </button>
+                    </div>
+                    {commitSuggestion && (
+                      <div className="px-3 py-2 rounded bg-j-surface border border-j-purple/40 text-xs font-mono text-white">
+                        {commitSuggestion}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
+                      <div className="bg-j-surface border border-j-border rounded p-3 max-h-48 overflow-y-auto">
+                        <p className="text-[10px] text-j-muted mb-2">
+                          ALTERAÇÕES LOCAIS ({scanResult.git.changed_files.length})
+                        </p>
+                        {scanResult.git.changed_files.length === 0 ? (
+                          <p className="text-j-dim">Working tree limpo.</p>
+                        ) : (
+                          scanResult.git.changed_files.map((f: any, i: number) => (
+                            <div key={i} className="flex gap-2 py-0.5">
+                              <span className="text-amber-400 w-6">{f.status}</span>
+                              <span className="text-j-text truncate">{f.file}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      <div className="bg-j-surface border border-j-border rounded p-3 max-h-48 overflow-y-auto">
+                        <p className="text-[10px] text-j-muted mb-2">ÚLTIMOS COMMITS</p>
+                        {scanResult.git.commits.map((c: any) => (
+                          <div key={c.hash} className="py-1 border-b border-j-border/50 last:border-0">
+                            <span className="text-j-purpleBright mr-2">{c.hash}</span>
+                            <span className="text-j-text">{c.message}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
 
         {/* Lista de itens do projeto */}
         {loadingWs ? (
@@ -327,6 +582,8 @@ export default function Projects() {
                 <p className="text-xs text-j-muted line-clamp-2 mt-1">{item.content}</p>
               </button>
             ))}
+          </div>
+        )}
           </div>
         )}
       </div>

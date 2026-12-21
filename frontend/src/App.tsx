@@ -9,6 +9,8 @@ import {
   ChevronRight,
   FolderGit2,
   Library,
+  Inbox as InboxIcon,
+  Monitor,
 } from "lucide-react";
 import Dashboard from "./views/Dashboard";
 import Chat from "./views/Chat";
@@ -16,7 +18,10 @@ import Notes from "./views/Notes";
 import MemoryView from "./views/Memory";
 import Projects from "./views/Projects";
 import Knowledge from "./views/Knowledge";
+import InboxView from "./views/Inbox";
+import DesktopView from "./views/Desktop";
 import JarbasCore from "./components/JarbasCore";
+import { learningAPI } from "./api/client";
 
 const NAV = [
   { to: "/", code: "01", label: "Dashboard", sys: "COMMAND_CENTER", icon: LayoutDashboard, end: true },
@@ -25,10 +30,13 @@ const NAV = [
   { to: "/notes", code: "04", label: "Notes", sys: "MARKDOWN_NOTES", icon: FileText, end: false },
   { to: "/memory", code: "05", label: "Memory", sys: "MEMORY_CORE", icon: Brain, end: false },
   { to: "/projects", code: "06", label: "Projects", sys: "PROJECT_HUB", icon: FolderGit2, end: false },
+  { to: "/inbox", code: "07", label: "Inbox", sys: "LEARNING_INBOX", icon: InboxIcon, end: false },
+  { to: "/desktop", code: "08", label: "Desktop", sys: "DESKTOP_SECURITY", icon: Monitor, end: false },
 ];
 
 export default function App() {
   const [collapsed, setCollapsed] = useState(false);
+  const [pendingInbox, setPendingInbox] = useState(0);
   const [clock, setClock] = useState(() =>
     new Date().toLocaleTimeString("pt-BR", { hour12: false }),
   );
@@ -40,6 +48,18 @@ export default function App() {
     }, 1000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    const refreshInboxCount = () => {
+      learningAPI
+        .getInbox("pending")
+        .then((r) => setPendingInbox(r.data.counts?.pending || 0))
+        .catch(() => {});
+    };
+    refreshInboxCount();
+    window.addEventListener("jarbas:inbox-updated", refreshInboxCount);
+    return () => window.removeEventListener("jarbas:inbox-updated", refreshInboxCount);
+  }, [location.pathname]);
 
   const activeNav =
     NAV.find((n) => (n.end ? location.pathname === n.to : location.pathname.startsWith(n.to))) ||
@@ -103,13 +123,19 @@ export default function App() {
                   {!collapsed && (
                     <>
                       <span className="flex-1 tracking-wide">{label}</span>
-                      <span
-                        className={`text-[10px] font-mono ${
-                          isActive ? "text-j-purpleBright" : "text-j-dim group-hover:text-j-muted"
-                        }`}
-                      >
-                        {code}
-                      </span>
+                      {to === "/inbox" && pendingInbox > 0 ? (
+                        <span className="px-1.5 py-0.5 rounded bg-j-purple/30 text-j-purpleBright text-[10px] font-mono border border-j-purple/50">
+                          {pendingInbox}
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[10px] font-mono ${
+                            isActive ? "text-j-purpleBright" : "text-j-dim group-hover:text-j-muted"
+                          }`}
+                        >
+                          {code}
+                        </span>
+                      )}
                     </>
                   )}
                 </>
@@ -165,6 +191,8 @@ export default function App() {
             <Route path="/memory" element={<MemoryView />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/knowledge" element={<Knowledge />} />
+            <Route path="/inbox" element={<InboxView />} />
+            <Route path="/desktop" element={<DesktopView />} />
           </Routes>
         </main>
       </div>

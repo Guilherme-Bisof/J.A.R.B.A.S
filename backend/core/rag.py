@@ -6,7 +6,44 @@ from sqlmodel import Session, select, or_
 from core.embeddings import semantic_search
 from core.fts import STOPWORDS_PT_EN, search_fts
 from core.processor import extrair_texto
-from models import KnowledgeItem, KnowledgeLink
+from models import DocumentChunk, KnowledgeItem, KnowledgeLink
+
+
+def _best_matching_chunk(
+    session: Session,
+    item_id: str,
+    pergunta: str,
+) -> Tuple[Optional[str], Optional[int]]:
+    """
+    Para documentos recuperados via FTS5/lexical, localiza o chunk mais relevante
+    com seu numero de pagina exato (em vez de usar apenas a ficha resumida).
+    """
+    chunks = session.exec(
+        select(DocumentChunk)
+        .where(DocumentChunk.knowledge_id == item_id)
+        .order_by(DocumentChunk.chunk_index.asc())
+    ).all()
+    if not chunks:
+        return None, None
+
+    tokens = [
+        t.lower()
+        for t in re.findall(r"[\wÀ-ÿ]+", pergunta or "", flags=re.UNICODE)
+        if len(t) > 2 and t.lower() not in STOPWORDS_PT_EN
+    ]
+    if not tokens:
+        return chunks[0].content, chunks[0].page_number
+
+    best_chunk = chunks[0]
+    best_hits = -1
+    for ch in chunks:
+        low = (ch.content or "").lower()
+        hits = sum(low.count(tok) for tok in tokens)
+        if hits > best_hits:
+            best_hits = hits
+            best_chunk = ch
+
+    return best_chunk.content, best_chunk.page_number
 
 
 def _get_item_text(item: KnowledgeItem, backend_root: str) -> str:
@@ -141,6 +178,8 @@ def hybrid_retrieve(
     partes = ["=== FONTES PRINCIPAIS (COFRE - BUSCA HÍBRIDA) ==="]
     for item in primary_items:
         chunk_text, page_num = chunk_by_id.get(item.id, (None, None))
+        if not chunk_text and item.item_type == "document":
+            chunk_text, page_num = _best_matching_chunk(session, item.id, pergunta)
         texto = (chunk_text or _get_item_text(item, backend_root))[:1800]
         page_label = f" | Página {page_num}" if page_num else ""
         partes.append(f"[{item.item_type.upper()}: {item.title}{page_label}]\n{texto}\n")

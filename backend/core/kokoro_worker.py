@@ -14,12 +14,12 @@ MODEL_PATH = os.path.join(KOKORO_DIR, "kokoro-v1.0.onnx")
 VOICES_PATH = os.path.join(KOKORO_DIR, "voices-v1.0.bin")
 
 VOICE_PRESETS = {
-    # Assinatura J.A.R.B.A.S.: mistura portugues suave (pm_alex) + baritono britanico RP (bm_george)
-    "jarbas": {"blend": [("pm_alex", 0.55), ("bm_george", 0.45)], "lang": "pt-br", "speed": 0.92},
-    "george": {"voice": "bm_george", "lang": "pt-br", "speed": 0.90},
-    "lewis": {"voice": "bm_lewis", "lang": "pt-br", "speed": 0.92},
-    "alex": {"voice": "pm_alex", "lang": "pt-br", "speed": 0.94},
-    "santa": {"voice": "pm_santa", "lang": "pt-br", "speed": 0.92},
+    # Assinatura J.A.R.B.A.S.: PT-BR limpo (88% pm_alex) com toque sutil de baritono (12% bm_george)
+    "jarbas": {"blend": [("pm_alex", 0.88), ("bm_george", 0.12)], "lang": "pt-br", "speed": 0.96},
+    "alex": {"voice": "pm_alex", "lang": "pt-br", "speed": 0.96},
+    "george": {"voice": "bm_george", "lang": "pt-br", "speed": 0.92},
+    "lewis": {"voice": "bm_lewis", "lang": "pt-br", "speed": 0.94},
+    "santa": {"voice": "pm_santa", "lang": "pt-br", "speed": 0.94},
 }
 
 

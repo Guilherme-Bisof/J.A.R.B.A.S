@@ -16,6 +16,7 @@ class Project(SQLModel, table=True):
     name: str = Field(index=True)
     description: str = ""
     status: str = "active" # active, archived, planned
+    repo_path: Optional[str] = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -24,6 +25,7 @@ class ProjectRead(SQLModel):
     name: str
     description: str
     status: str
+    repo_path: Optional[str] = None
     created_at: datetime
 
 #  O Cofre Universal 
@@ -108,4 +110,58 @@ class Message(SQLModel, table=True):
     role: str  # "user" | "assistant" | "system"
     content: str
     sources_json: str = "[]"
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+#  Learning Engine & Knowledge Inbox (Sprint 5)
+class LearningSuggestion(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    title: str = Field(index=True)
+    content: str
+    suggested_type: str = "fact"  # fact, memory, note, preference
+    category_name: str = "general"
+    tags: str = ""
+    confidence: float = 0.8
+    source_type: str = "conversation"  # conversation, document, pattern
+    source_id: Optional[str] = None
+    project_id: Optional[str] = Field(default=None, foreign_key="project.id")
+    duplicate_of_id: Optional[str] = Field(default=None, foreign_key="knowledgeitem.id")
+    duplicate_of_title: Optional[str] = None
+    status: str = Field(default="pending", index=True)  # pending, approved, merged, rejected
+    created_knowledge_id: Optional[str] = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+#  Security Engine & Desktop Agent (Sprint 7)
+class AuthorizedPath(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    path: str = Field(index=True, unique=True)
+    label: str = ""
+    access_mode: str = "read_open"  # read_open | read_only
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class AuthorizedApp(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    alias: str = Field(index=True, unique=True)  # ex: vscode, chrome, explorer
+    display_name: str
+    command: str  # executavel real (sem shell=True)
+    risk_level: int = 1  # 1..4
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class SecuritySetting(SQLModel, table=True):
+    key: str = Field(primary_key=True)
+    value: str
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class AuditLog(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    action: str = Field(index=True)  # open_app, list_dir, open_path, screenshot, browser_search
+    target: str = ""
+    risk_level: int = 1
+    status: str = Field(index=True)  # allowed | blocked | error
+    details: str = ""
     created_at: datetime = Field(default_factory=utc_now)
