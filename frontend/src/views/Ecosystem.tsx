@@ -42,6 +42,14 @@ export default function EcosystemView() {
   // Templates state
   const [templates, setTemplates] = useState<any[]>([]);
   const [applyTitleById, setApplyTitleById] = useState<Record<string, string>>({});
+  const [showNewTpl, setShowNewTpl] = useState(false);
+  const [tplDraft, setTplDraft] = useState({
+    name: "",
+    category: "general",
+    item_type: "note",
+    default_tags: "",
+    content: "# Título\n\n## Resumo\n\n",
+  });
 
   // Export state
   const [obsidianDir, setObsidianDir] = useState("");
@@ -95,6 +103,49 @@ export default function EcosystemView() {
     setActiveCanvas(res.data);
     setCanvases((prev) => prev.map((c) => (c.id === res.data.id ? res.data : c)));
     showMsg("Canvas salvo no SQLite.");
+  };
+
+  const handleDeleteCanvas = async () => {
+    if (!activeCanvas) return;
+    if (!confirm(`Deletar o quadro "${activeCanvas.name}" permanentemente?`)) return;
+    await ecosystemAPI.deleteCanvas(activeCanvas.id);
+    const remaining = canvases.filter((c) => c.id !== activeCanvas.id);
+    setCanvases(remaining);
+    if (remaining.length > 0) {
+      selectCanvas(remaining[0]);
+    } else {
+      setActiveCanvas(null);
+      setNodes([]);
+      setEdges([]);
+    }
+    showMsg(`Quadro "${activeCanvas.name}" removido.`);
+  };
+
+  const handleCreateTemplate = async () => {
+    if (!tplDraft.name.trim() || !tplDraft.content.trim()) return;
+    try {
+      await ecosystemAPI.createTemplate(tplDraft);
+      setTplDraft({
+        name: "",
+        category: "general",
+        item_type: "note",
+        default_tags: "",
+        content: "# Título\n\n## Resumo\n\n",
+      });
+      setShowNewTpl(false);
+      showMsg("Novo template criado.");
+      const res = await ecosystemAPI.listTemplates();
+      setTemplates(res.data);
+    } catch (err: any) {
+      showMsg(err.response?.data?.detail || "Erro ao criar template.", true);
+    }
+  };
+
+  const handleDeleteTemplate = async (tpl: any) => {
+    if (!confirm(`Remover o template "${tpl.name}"?`)) return;
+    await ecosystemAPI.deleteTemplate(tpl.id);
+    setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+    showMsg(`Template "${tpl.name}" removido.`);
   };
 
   const addNode = () => {
@@ -286,6 +337,13 @@ export default function EcosystemView() {
                 >
                   <Save className="w-3.5 h-3.5 text-j-purpleBright" /> Salvar
                 </button>
+                <button
+                  onClick={handleDeleteCanvas}
+                  title="Deletar quadro atual"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-j-surface hover:bg-red-500/15 text-xs font-mono text-j-muted hover:text-red-400 border border-j-border"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Deletar Quadro
+                </button>
               </div>
             )}
           </div>
@@ -375,37 +433,102 @@ export default function EcosystemView() {
       )}
 
       {tab === "templates" && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {templates.map((tpl) => (
-            <div key={tpl.id} className="hud-panel rounded-lg p-4 flex flex-col justify-between space-y-3">
-              <div>
-                <div className="flex items-center justify-between text-[10px] font-mono text-j-purpleBright mb-1">
-                  <span className="uppercase">{tpl.category}</span>
-                  <span className="text-j-dim">{tpl.item_type}</span>
-                </div>
-                <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-j-purpleBright" /> {tpl.name}
-                </h3>
-                <pre className="mt-2 p-2 rounded bg-j-surface border border-j-border text-[10px] font-mono text-j-muted max-h-28 overflow-hidden whitespace-pre-wrap">
-                  {tpl.content}
-                </pre>
-              </div>
-              <div className="flex gap-1.5 pt-2 border-t border-j-border">
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <button
+              onClick={() => setShowNewTpl(!showNewTpl)}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-j-purple/20 hover:bg-j-purple/30 text-j-purpleBright text-xs font-mono border border-j-purple/40"
+            >
+              <Plus className="w-3.5 h-3.5" /> {showNewTpl ? "Fechar Formulário" : "Novo Template"}
+            </button>
+          </div>
+
+          {showNewTpl && (
+            <div className="hud-panel rounded-lg p-4 space-y-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
                 <input
-                  value={applyTitleById[tpl.id] || ""}
-                  onChange={(e) => setApplyTitleById((prev) => ({ ...prev, [tpl.id]: e.target.value }))}
-                  placeholder="Título da nova nota..."
-                  className="flex-1 min-w-0 bg-j-surface border border-j-border rounded px-2.5 py-1 text-xs text-white outline-none"
+                  value={tplDraft.name}
+                  onChange={(e) => setTplDraft({ ...tplDraft, name: e.target.value })}
+                  placeholder="Nome do template"
+                  className="bg-j-surface border border-j-border rounded px-3 py-1.5 text-xs text-white outline-none"
                 />
-                <button
-                  onClick={() => handleApplyTemplate(tpl)}
-                  className="px-2.5 py-1 rounded bg-j-purple/25 hover:bg-j-purple/35 text-white text-[11px] font-mono border border-j-purple/50 flex-shrink-0"
+                <input
+                  value={tplDraft.category}
+                  onChange={(e) => setTplDraft({ ...tplDraft, category: e.target.value })}
+                  placeholder="Categoria (ex: projetos)"
+                  className="bg-j-surface border border-j-border rounded px-3 py-1.5 text-xs text-white outline-none"
+                />
+                <select
+                  value={tplDraft.item_type}
+                  onChange={(e) => setTplDraft({ ...tplDraft, item_type: e.target.value })}
+                  className="bg-j-surface border border-j-border rounded px-2.5 py-1.5 text-xs text-j-text outline-none"
                 >
-                  Usar
-                </button>
+                  <option value="note">Nota</option>
+                  <option value="memory">Memória</option>
+                  <option value="fact">Fato / ADR</option>
+                </select>
+                <input
+                  value={tplDraft.default_tags}
+                  onChange={(e) => setTplDraft({ ...tplDraft, default_tags: e.target.value })}
+                  placeholder="Tags padrão (ex: dev, spec)"
+                  className="bg-j-surface border border-j-border rounded px-3 py-1.5 text-xs text-white outline-none"
+                />
               </div>
+              <textarea
+                rows={4}
+                value={tplDraft.content}
+                onChange={(e) => setTplDraft({ ...tplDraft, content: e.target.value })}
+                className="w-full bg-j-surface border border-j-border rounded p-2.5 text-xs font-mono text-white outline-none"
+                placeholder="Conteúdo Markdown do template..."
+              />
+              <button
+                onClick={handleCreateTemplate}
+                disabled={!tplDraft.name.trim()}
+                className="px-4 py-1.5 rounded bg-j-purple/25 hover:bg-j-purple/35 text-white text-xs font-mono border border-j-purple/50 disabled:opacity-40"
+              >
+                Salvar Template
+              </button>
             </div>
-          ))}
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {templates.map((tpl) => (
+              <div key={tpl.id} className="hud-panel rounded-lg p-4 flex flex-col justify-between space-y-3">
+                <div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-j-purpleBright mb-1">
+                    <span className="uppercase">{tpl.category} · {tpl.item_type}</span>
+                    <button
+                      onClick={() => handleDeleteTemplate(tpl)}
+                      title="Remover template"
+                      className="text-j-muted hover:text-red-400 p-0.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-j-purpleBright" /> {tpl.name}
+                  </h3>
+                  <pre className="mt-2 p-2 rounded bg-j-surface border border-j-border text-[10px] font-mono text-j-muted max-h-28 overflow-hidden whitespace-pre-wrap">
+                    {tpl.content}
+                  </pre>
+                </div>
+                <div className="flex gap-1.5 pt-2 border-t border-j-border">
+                  <input
+                    value={applyTitleById[tpl.id] || ""}
+                    onChange={(e) => setApplyTitleById((prev) => ({ ...prev, [tpl.id]: e.target.value }))}
+                    placeholder="Título da nova nota..."
+                    className="flex-1 min-w-0 bg-j-surface border border-j-border rounded px-2.5 py-1 text-xs text-white outline-none"
+                  />
+                  <button
+                    onClick={() => handleApplyTemplate(tpl)}
+                    className="px-2.5 py-1 rounded bg-j-purple/25 hover:bg-j-purple/35 text-white text-[11px] font-mono border border-j-purple/50 flex-shrink-0"
+                  >
+                    Usar
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
