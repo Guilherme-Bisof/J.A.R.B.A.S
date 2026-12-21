@@ -205,6 +205,29 @@ export const agentsAPI = {
   runScheduleNow: (id: string) => http.post(`/agents/schedules/${id}/run`),
 };
 
+export const ecosystemAPI = {
+  listCanvases: () => http.get<any[]>("/ecosystem/canvases"),
+  createCanvas: (data: { name: string; description?: string; nodes?: any[]; edges?: any[] }) =>
+    http.post<any>("/ecosystem/canvases", data),
+  updateCanvas: (id: string, data: { name?: string; description?: string; nodes?: any[]; edges?: any[] }) =>
+    http.put<any>(`/ecosystem/canvases/${id}`, data),
+  deleteCanvas: (id: string) => http.delete(`/ecosystem/canvases/${id}`),
+  listTemplates: () => http.get<any[]>("/ecosystem/templates"),
+  createTemplate: (data: {
+    name: string;
+    category: string;
+    item_type: string;
+    default_tags: string;
+    content: string;
+  }) => http.post("/ecosystem/templates", data),
+  deleteTemplate: (id: string) => http.delete(`/ecosystem/templates/${id}`),
+  applyTemplate: (id: string, title: string, extra_tags = "") =>
+    http.post(`/ecosystem/templates/${id}/apply`, { title, extra_tags }),
+  exportJson: () => http.get<any>("/ecosystem/export/json"),
+  exportObsidian: (target_dir: string) =>
+    http.post<{ exported_count: number; target_dir: string }>("/ecosystem/export/obsidian", { target_dir }),
+};
+
 export const chatAPI = {
   getConversations: (project_id?: string) =>
     http.get<Conversation[]>("/chat/conversations", {

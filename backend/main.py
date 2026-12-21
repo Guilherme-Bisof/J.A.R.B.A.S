@@ -10,7 +10,7 @@ from sqlmodel import Session
 import database
 from core.agents_engine import run_due_scheduled_tasks
 from database import create_db_and_tables
-from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice, learning, desktop, code_intel, automation, mobile, agents
+from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice, learning, desktop, code_intel, automation, mobile, agents, ecosystem
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -96,6 +96,7 @@ app.include_router(code_intel.router, prefix="/api/code", tags=["Code Intelligen
 app.include_router(automation.router, prefix="/api/automation", tags=["Automation"])
 app.include_router(mobile.router, prefix="/api/mobile", tags=["Mobile"])
 app.include_router(agents.router, prefix="/api/agents", tags=["Agents"])
+app.include_router(ecosystem.router, prefix="/api/ecosystem", tags=["Ecosystem"])
 
 
 @app.get("/api/health")

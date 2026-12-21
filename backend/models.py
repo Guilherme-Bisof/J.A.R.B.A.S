@@ -208,3 +208,25 @@ class ScheduledTask(SQLModel, table=True):
     last_output: str = ""
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+#  Ecossistema Supremo: Canvas Visual & Templates (Sprint 12)
+class CanvasBoard(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str = Field(index=True)
+    description: str = ""
+    nodes_json: str = "[]"
+    edges_json: str = "[]"
+    project_id: Optional[str] = Field(default=None, foreign_key="project.id")
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class NoteTemplate(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    category: str = "general"
+    item_type: str = "note"
+    default_tags: str = ""
+    content: str = ""
+    created_at: datetime = Field(default_factory=utc_now)

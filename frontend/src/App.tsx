@@ -14,6 +14,7 @@ import {
   Cpu,
   Smartphone,
   Bot,
+  Layers,
 } from "lucide-react";
 import Dashboard from "./views/Dashboard";
 import Chat from "./views/Chat";
@@ -26,6 +27,7 @@ import DesktopView from "./views/Desktop";
 import AutomationView from "./views/Automation";
 import MobileView from "./views/Mobile";
 import AgentsView from "./views/Agents";
+import EcosystemView from "./views/Ecosystem";
 import JarbasCore from "./components/JarbasCore";
 import { learningAPI } from "./api/client";
 
@@ -41,6 +43,7 @@ const NAV = [
   { to: "/automation", code: "09", label: "Automation", sys: "IOT_AUTOMATION", icon: Cpu, end: false },
   { to: "/mobile", code: "10", label: "Mobile", sys: "MOBILE_PWA", icon: Smartphone, end: false },
   { to: "/agents", code: "11", label: "Agents", sys: "AGENT_SWARM", icon: Bot, end: false },
+  { to: "/studio", code: "12", label: "Studio", sys: "ECOSYSTEM_STUDIO", icon: Layers, end: false },
 ];
 
 const MOBILE_BOTTOM_NAV = [
@@ -227,6 +230,7 @@ export default function App() {
             <Route path="/automation" element={<AutomationView />} />
             <Route path="/mobile" element={<MobileView />} />
             <Route path="/agents" element={<AgentsView />} />
+            <Route path="/studio" element={<EcosystemView />} />
           </Routes>
         </main>
 
