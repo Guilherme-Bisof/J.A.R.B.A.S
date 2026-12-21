@@ -1,3 +1,4 @@
+import asyncio
 import os
 import secrets
 from contextlib import asynccontextmanager
@@ -7,15 +8,30 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session
 import database
+from core.agents_engine import run_due_scheduled_tasks
 from database import create_db_and_tables
-from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice, learning, desktop, code_intel, automation, mobile
+from routers import chat, vault, projects, tags, categories, links, documents, intelligence, voice, learning, desktop, code_intel, automation, mobile, agents
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Executado quando o servidor inicia. Garante que as tabelas sejam criadas."""
+    """Executado quando o servidor inicia. Garante que as tabelas sejam criadas e inicia o scheduler."""
     create_db_and_tables()
     print("J.A.R.B.A.S. Supreme Backend Online. Banco de dados inicializado.")
-    yield
+
+    async def _scheduler_loop():
+        while True:
+            await asyncio.sleep(60)
+            try:
+                with Session(database.engine) as s:
+                    await asyncio.to_thread(run_due_scheduled_tasks, s)
+            except Exception:
+                pass
+
+    sched_task = asyncio.create_task(_scheduler_loop())
+    try:
+        yield
+    finally:
+        sched_task.cancel()
 
 
 app = FastAPI(
@@ -79,6 +95,7 @@ app.include_router(desktop.router, prefix="/api/desktop", tags=["Desktop"])
 app.include_router(code_intel.router, prefix="/api/code", tags=["Code Intelligence"])
 app.include_router(automation.router, prefix="/api/automation", tags=["Automation"])
 app.include_router(mobile.router, prefix="/api/mobile", tags=["Mobile"])
+app.include_router(agents.router, prefix="/api/agents", tags=["Agents"])
 
 
 @app.get("/api/health")

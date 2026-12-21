@@ -187,6 +187,24 @@ export const mobileAPI = {
   getSyncBundle: () => http.get<any>("/mobile/sync-bundle"),
 };
 
+export const agentsAPI = {
+  list: () => http.get<any[]>("/agents/"),
+  run: (agentId: string, data: { prompt: string; project_id?: string | null; save_to_inbox?: boolean }) =>
+    http.post<any>(`/agents/${agentId}/run`, data),
+  listSchedules: () => http.get<any[]>("/agents/schedules"),
+  createSchedule: (data: {
+    name: string;
+    task_type: string;
+    agent_id?: string | null;
+    payload?: string;
+    schedule_time?: string | null;
+    interval_minutes?: number | null;
+  }) => http.post("/agents/schedules", data),
+  toggleSchedule: (id: string) => http.patch(`/agents/schedules/${id}/toggle`),
+  deleteSchedule: (id: string) => http.delete(`/agents/schedules/${id}`),
+  runScheduleNow: (id: string) => http.post(`/agents/schedules/${id}/run`),
+};
+
 export const chatAPI = {
   getConversations: (project_id?: string) =>
     http.get<Conversation[]>("/chat/conversations", {

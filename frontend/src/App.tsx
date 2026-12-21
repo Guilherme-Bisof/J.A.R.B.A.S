@@ -13,6 +13,7 @@ import {
   Monitor,
   Cpu,
   Smartphone,
+  Bot,
 } from "lucide-react";
 import Dashboard from "./views/Dashboard";
 import Chat from "./views/Chat";
@@ -24,6 +25,7 @@ import InboxView from "./views/Inbox";
 import DesktopView from "./views/Desktop";
 import AutomationView from "./views/Automation";
 import MobileView from "./views/Mobile";
+import AgentsView from "./views/Agents";
 import JarbasCore from "./components/JarbasCore";
 import { learningAPI } from "./api/client";
 
@@ -38,6 +40,7 @@ const NAV = [
   { to: "/desktop", code: "08", label: "Desktop", sys: "DESKTOP_SECURITY", icon: Monitor, end: false },
   { to: "/automation", code: "09", label: "Automation", sys: "IOT_AUTOMATION", icon: Cpu, end: false },
   { to: "/mobile", code: "10", label: "Mobile", sys: "MOBILE_PWA", icon: Smartphone, end: false },
+  { to: "/agents", code: "11", label: "Agents", sys: "AGENT_SWARM", icon: Bot, end: false },
 ];
 
 const MOBILE_BOTTOM_NAV = [
@@ -94,7 +97,7 @@ export default function App() {
     NAV[0];
 
   return (
-    <div className="flex h-screen bg-j-bg text-j-text overflow-hidden">
+    <div className="flex h-[100dvh] bg-j-bg text-j-text overflow-hidden">
       {/* Sidebar HUD solida (oculta em telas mobile < md) */}
       <aside
         className={`hidden md:flex flex-col bg-j-surface border-r border-j-border flex-shrink-0
@@ -223,6 +226,7 @@ export default function App() {
             <Route path="/desktop" element={<DesktopView />} />
             <Route path="/automation" element={<AutomationView />} />
             <Route path="/mobile" element={<MobileView />} />
+            <Route path="/agents" element={<AgentsView />} />
           </Routes>
         </main>
 

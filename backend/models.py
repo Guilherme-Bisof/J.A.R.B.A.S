@@ -191,3 +191,20 @@ class AutomationRoutine(SQLModel, table=True):
     last_run_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+#  Agentes Especializados & Agendador (Sprint 11)
+class ScheduledTask(SQLModel, table=True):
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str = Field(index=True)
+    task_type: str = "agent_prompt"  # agent_prompt | routine | pattern_scan
+    agent_id: Optional[str] = "planner"
+    payload: str = ""  # prompt do agente ou routine_id
+    schedule_time: Optional[str] = None  # HH:MM (ex: "08:00")
+    interval_minutes: Optional[int] = None
+    enabled: bool = True
+    last_run_at: Optional[datetime] = None
+    last_status: str = "idle"  # idle | ok | blocked | error
+    last_output: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
